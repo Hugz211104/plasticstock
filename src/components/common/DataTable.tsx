@@ -1,0 +1,125 @@
+import type { ReactNode } from 'react';
+import { cn } from '@/utils/cn';
+import { EmptyState } from '@/components/common/EmptyState';
+import { ErrorState } from '@/components/common/ErrorState';
+import { TableSkeleton } from '@/components/common/LoadingState';
+
+export interface DataTableColumn<T> {
+  key: string;
+  header: string;
+  align?: 'left' | 'right' | 'center';
+  render: (row: T) => ReactNode;
+  hideOnMobileCard?: boolean;
+}
+
+export interface DataTableProps<T> {
+  columns: ReadonlyArray<DataTableColumn<T>>;
+  data: ReadonlyArray<T>;
+  getRowKey: (row: T) => string;
+  isLoading?: boolean;
+  errorMessage?: string | null;
+  onRetry?: () => void;
+  emptyTitle?: string;
+  emptyDescription?: string;
+  emptyAction?: ReactNode;
+  caption?: string;
+}
+
+export function DataTable<T>({
+  columns,
+  data,
+  getRowKey,
+  isLoading = false,
+  errorMessage = null,
+  onRetry,
+  emptyTitle = 'Chưa có dữ liệu',
+  emptyDescription = 'Dữ liệu sẽ hiển thị tại đây sau khi kết nối cơ sở dữ liệu và phát sinh bản ghi.',
+  emptyAction,
+  caption,
+}: DataTableProps<T>) {
+  if (isLoading) {
+    return (
+      <div className="overflow-hidden rounded-xl border border-border bg-surface">
+        <TableSkeleton rows={4} columns={Math.min(columns.length, 5)} />
+      </div>
+    );
+  }
+
+  if (errorMessage) {
+    return <ErrorState message={errorMessage} onRetry={onRetry} />;
+  }
+
+  if (data.length === 0) {
+    return (
+      <EmptyState
+        title={emptyTitle}
+        description={emptyDescription}
+        action={emptyAction}
+      />
+    );
+  }
+
+  return (
+    <div className="overflow-hidden rounded-xl border border-border bg-surface shadow-xs">
+      {/* Desktop table */}
+      <div className="hidden overflow-x-auto md:block">
+        <table className="w-full border-collapse text-left text-sm">
+          {caption && <caption className="sr-only">{caption}</caption>}
+          <thead className="border-b border-border bg-surface-muted/70 text-xs font-semibold uppercase tracking-wide text-ink-muted">
+            <tr>
+              {columns.map((col) => (
+                <th
+                  key={col.key}
+                  scope="col"
+                  className={cn(
+                    'px-4 py-3 whitespace-nowrap',
+                    col.align === 'right' && 'text-right',
+                    col.align === 'center' && 'text-center',
+                  )}
+                >
+                  {col.header}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border">
+            {data.map((row) => (
+              <tr key={getRowKey(row)} className="hover:bg-surface-muted/40 transition-colors">
+                {columns.map((col) => (
+                  <td
+                    key={col.key}
+                    className={cn(
+                      'px-4 py-3 text-ink',
+                      col.align === 'right' && 'text-right tabular-nums',
+                      col.align === 'center' && 'text-center',
+                    )}
+                  >
+                    {col.render(row)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Mobile card list fallback */}
+      <div className="divide-y divide-border md:hidden">
+        {data.map((row) => (
+          <div key={getRowKey(row)} className="space-y-2 p-4">
+            {columns
+              .filter((col) => !col.hideOnMobileCard)
+              .map((col) => (
+                <div key={col.key} className="flex items-start justify-between gap-3 text-sm">
+                  <span className="text-xs font-medium text-ink-muted">{col.header}</span>
+                  <span className={cn('text-right text-ink', col.align === 'right' && 'tabular-nums')}>
+                    {col.render(row)}
+                  </span>
+                </div>
+              ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
