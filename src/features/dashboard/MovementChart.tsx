@@ -33,8 +33,8 @@ export function MovementChart({ data }: { data: readonly DailyMovementPoint[] })
           <XAxis dataKey="dateLabel" tick={{ fontSize: 12 }} />
           <YAxis tick={{ fontSize: 12 }} />
           <Tooltip />
-          <Bar dataKey="receivedQty" name="Nhập kho" fill="#0f766e" radius={[4, 4, 0, 0]} />
-          <Bar dataKey="issuedQty" name="Xuất kho" fill="#b45309" radius={[4, 4, 0, 0]} />
+          <Bar dataKey="receivedQty" name="Nhập kho" fill="#1f6b3a" radius={[2, 2, 0, 0]} />
+          <Bar dataKey="issuedQty" name="Xuất kho" fill="#525252" radius={[2, 2, 0, 0]} />
         </BarChart>
       </ResponsiveContainer>
     </div>

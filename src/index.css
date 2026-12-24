@@ -1,31 +1,36 @@
 @import "tailwindcss";
 
 @theme {
-  /* Surfaces & neutrals */
-  --color-canvas: #f8fafc;
+  /* Anti-slop industrial ledger palette (dealt: mint-pink-accounts) */
+  --color-canvas: #f8f8f8;
+  --color-rail: #f1f1ef;
   --color-surface: #ffffff;
-  --color-surface-muted: #f1f5f9;
-  --color-border: #e2e8f0;
-  --color-ink: #0f172a;
-  --color-ink-muted: #475569;
+  --color-surface-muted: #efefef;
+  --color-border: #dcdcdc;
+  --color-border-strong: #bdbdbd;
+  --color-ink: #0a0a0a;
+  --color-ink-muted: #525252;
+  --color-ink-inverse: #f8f8f8;
+  --color-panel-dark: #111613;
 
-  /* Brand */
-  --color-primary: #0f766e;
-  --color-primary-hover: #0d9488;
-  --color-primary-soft: #ccfbf1;
+  /* Utilitarian forest green accent */
+  --color-primary: #1f6b3a;
+  --color-primary-hover: #18552e;
+  --color-primary-soft: #e6f2ea;
 
-  /* Semantic statuses */
-  --color-success: #15803d;
-  --color-success-soft: #dcfce7;
-  --color-warning: #b45309;
+  /* Semantic statuses (muted editorial contrast, zero neon) */
+  --color-success: #166534;
+  --color-success-soft: #e6f2ea;
+  --color-warning: #92400e;
   --color-warning-soft: #fef3c7;
-  --color-danger: #b91c1c;
+  --color-danger: #991b1b;
   --color-danger-soft: #fee2e2;
-  --color-info: #1d4ed8;
-  --color-info-soft: #dbeafe;
+  --color-info: #1e40af;
+  --color-info-soft: #e0e7ff;
 
   /* Typography */
-  --font-sans: "Be Vietnam Pro", "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans: "Be Vietnam Pro", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 @layer base {
@@ -39,5 +44,24 @@
     font-family: var(--font-sans);
     background-color: var(--color-canvas);
     color: var(--color-ink);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.02em;
+  }
+
+  code,
+  .font-mono {
+    font-family: var(--font-mono);
+  }
+}
+
+@media print {
+  @page {
+    size: 80mm auto;
+    margin: 4mm;
   }
 }

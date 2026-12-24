@@ -17,6 +17,11 @@ const DashboardPage = lazy(() =>
   import('@/features/dashboard/DashboardPage').then((m) => ({ default: m.DashboardPage })),
 );
 
+// Strictly dev-only lazy bundle: Vite eliminates this branch and chunk in production builds.
+const DemoApp = import.meta.env.DEV
+  ? lazy(() => import('@/features/demo/DemoApp').then((m) => ({ default: m.DemoApp })))
+  : null;
+
 function ProtectedRoute({ children }: { children: ReactNode }) {
   const { status } = useAuth();
   const location = useLocation();
@@ -65,6 +70,17 @@ export function AppRoutes() {
           </PublicOnlyRoute>
         }
       />
+
+      {import.meta.env.DEV && DemoApp && (
+        <Route
+          path="/demo/*"
+          element={
+            <Suspense fallback={<LoadingState label="Đang mở chế độ Demo..." />}>
+              <DemoApp />
+            </Suspense>
+          }
+        />
+      )}
 
       <Route
         element={

@@ -1,12 +1,12 @@
 import { useState } from 'react';
+import { Link } from 'react-router';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { AlertCircle, Boxes, ShieldCheck } from 'lucide-react';
+import { AlertCircle, ArrowUpRight, Boxes, FlaskConical, Lock } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { loginSchema, type LoginFormValues } from '@/features/auth/authSchema';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
-import { Card, CardContent } from '@/components/ui/Card';
 
 export function LoginPage() {
   const { status, sessionNotice, configIssues, signIn, clearSessionNotice } = useAuth();
@@ -36,110 +36,173 @@ export function LoginPage() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-canvas px-4 py-10">
-      <div className="w-full max-w-md space-y-6">
-        <div className="flex flex-col items-center text-center">
-          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary text-white shadow-sm">
-            <Boxes className="h-6 w-6" aria-hidden="true" />
+    <div className="grid min-h-screen bg-canvas lg:grid-cols-12">
+      {/* Editorial left brand column — crisp carbon industrial surface */}
+      <aside className="hidden flex-col justify-between border-r border-ink/10 bg-panel-dark p-10 text-ink-inverse lg:col-span-5 lg:flex xl:col-span-6 xl:p-14">
+        <div className="flex items-center gap-3">
+          <div className="flex h-9 w-9 items-center justify-center rounded-md border border-white/20 bg-white/5 text-white">
+            <Boxes className="h-4.5 w-4.5" aria-hidden="true" />
           </div>
-          <h1 className="mt-4 text-2xl font-bold tracking-tight text-ink">PlastiStock</h1>
-          <p className="mt-1 text-sm text-ink-muted">
-            Hệ thống quản lý tồn kho cửa hàng nhựa
-          </p>
+          <span className="text-base font-semibold tracking-tight">PlastiStock</span>
         </div>
 
-        <Card>
-          <CardContent className="space-y-5 p-6">
+        <div className="max-w-lg space-y-6">
+          <p className="font-mono text-xs uppercase tracking-[0.14em] text-emerald-300/90">
+            Sổ kho nhựa chính xác
+          </p>
+          <h1 className="text-4xl font-semibold leading-[1.12] tracking-tight text-white xl:text-[44px]">
+            Quản lý xuất nhập tồn và giá bán theo từng quy cách đóng gói.
+          </h1>
+          <p className="text-sm leading-relaxed text-white/70">
+            Nhập theo thùng, bán lẻ theo thùng, gói hoặc cái với giá bán độc lập. Mọi giao dịch đều lưu snapshot bất biến và nhật ký thao tác theo từng tài khoản.
+          </p>
+
+          <dl className="grid grid-cols-3 divide-x divide-white/15 border-y border-white/15 py-5 font-mono">
+            <div className="pr-4">
+              <dt className="text-[10px] uppercase tracking-wider text-white/50">Quy mô</dt>
+              <dd className="mt-1 text-lg font-medium text-white">~50 SKU</dd>
+            </div>
+            <div className="px-4">
+              <dt className="text-[10px] uppercase tracking-wider text-white/50">Mô hình kho</dt>
+              <dd className="mt-1 text-lg font-medium text-white">1 kho</dd>
+            </div>
+            <div className="pl-4">
+              <dt className="text-[10px] uppercase tracking-wider text-white/50">Tài khoản</dt>
+              <dd className="mt-1 text-lg font-medium text-white">2 ngang quyền</dd>
+            </div>
+          </dl>
+        </div>
+
+        <div className="flex items-center justify-between border-t border-white/10 pt-5 font-mono text-[11px] text-white/45">
+          <span>PostgreSQL RLS · Atomic RPC</span>
+          <span>vi-VN · Asia/Ho_Chi_Minh</span>
+        </div>
+      </aside>
+
+      {/* Right operational sign-in column */}
+      <main className="flex flex-col items-center justify-center px-6 py-12 lg:col-span-7 xl:col-span-6">
+        <div className="w-full max-w-md space-y-8">
+          <div className="flex items-center gap-2.5 lg:hidden">
+            <div className="flex h-9 w-9 items-center justify-center rounded-md bg-panel-dark text-white">
+              <Boxes className="h-4 w-4" aria-hidden="true" />
+            </div>
             <div>
-              <h2 className="text-lg font-semibold text-ink">Đăng nhập hệ thống</h2>
-              <p className="mt-0.5 text-xs text-ink-muted">
-                Sử dụng tài khoản nội bộ được cấp bởi Chủ cửa hàng.
+              <p className="text-base font-bold tracking-tight text-ink">PlastiStock</p>
+              <p className="text-xs text-ink-muted">Hệ thống quản lý kho nhựa</p>
+            </div>
+          </div>
+
+          <div className="space-y-1.5 border-b border-border pb-5">
+            <h2 className="text-2xl font-semibold tracking-tight text-ink">Đăng nhập hệ thống</h2>
+            <p className="text-sm text-ink-muted">
+              Sử dụng tài khoản nội bộ được cấp cho cửa hàng.
+            </p>
+          </div>
+
+          {isUnconfigured && (
+            <div
+              role="alert"
+              className="rounded-md border border-warning/40 bg-warning-soft/80 p-4 text-xs text-warning space-y-1.5"
+            >
+              <p className="font-semibold flex items-center gap-1.5">
+                <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                Chưa cấu hình kết nối Supabase
               </p>
+              <p>
+                Tạo tệp <code className="font-mono font-semibold">.env.local</code> từ{' '}
+                <code className="font-mono font-semibold">.env.example</code> và khởi động lại Vite:
+              </p>
+              <ul className="list-disc pl-4 space-y-0.5">
+                {configIssues.map((issue) => (
+                  <li key={issue}>{issue}</li>
+                ))}
+              </ul>
             </div>
+          )}
 
-            {isUnconfigured && (
-              <div
-                role="alert"
-                className="rounded-lg border border-warning/30 bg-warning-soft/70 p-3.5 text-xs text-warning space-y-1.5"
-              >
-                <p className="font-semibold flex items-center gap-1.5">
-                  <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  Chưa cấu hình kết nối Supabase
-                </p>
-                <p>
-                  Tạo tệp <code className="font-mono font-semibold">.env.local</code> từ{' '}
-                  <code className="font-mono font-semibold">.env.example</code> và khởi động lại Vite:
-                </p>
-                <ul className="list-disc pl-4 space-y-0.5">
-                  {configIssues.map((issue) => (
-                    <li key={issue}>{issue}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {sessionNotice && (
-              <div
-                role="status"
-                aria-live="polite"
-                className="rounded-lg border border-warning/30 bg-warning-soft/70 p-3 text-xs font-medium text-warning"
-              >
-                {sessionNotice}
-              </div>
-            )}
-
-            {submitError && (
-              <div
-                role="alert"
-                className="rounded-lg border border-danger/30 bg-danger-soft/70 p-3 text-xs font-medium text-danger"
-              >
-                {submitError}
-              </div>
-            )}
-
-            <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-4">
-              <Input
-                label="Email"
-                type="email"
-                autoComplete="email"
-                placeholder="nhanvien@plastistock.vn"
-                required
-                disabled={isUnconfigured}
-                error={errors.email?.message}
-                {...register('email')}
-              />
-
-              <Input
-                label="Mật khẩu"
-                type="password"
-                autoComplete="current-password"
-                placeholder="••••••••"
-                required
-                disabled={isUnconfigured}
-                error={errors.password?.message}
-                {...register('password')}
-              />
-
-              <Button
-                type="submit"
-                size="lg"
-                className="w-full"
-                isLoading={isSubmitting}
-                disabled={isUnconfigured}
-              >
-                {isSubmitting ? 'Đang xác thực...' : 'Đăng nhập'}
-              </Button>
-            </form>
-
-            <div className="flex items-start gap-2 rounded-lg bg-surface-muted px-3 py-2.5 text-xs text-ink-muted">
-              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-              <span>
-                Hai tài khoản được cấp có <strong className="text-ink">quyền nghiệp vụ ngang nhau</strong>; bảo mật và nhật ký kiểm toán được thực thi trực tiếp tại PostgreSQL RLS và RPC.
-              </span>
+          {sessionNotice && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="rounded-md border border-warning/40 bg-warning-soft/80 p-3.5 text-xs font-medium text-warning"
+            >
+              {sessionNotice}
             </div>
-          </CardContent>
-        </Card>
-      </div>
+          )}
+
+          {submitError && (
+            <div
+              role="alert"
+              className="rounded-md border border-danger/35 bg-danger-soft/80 p-3.5 text-xs font-medium text-danger"
+            >
+              {submitError}
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-5">
+            <Input
+              label="Email"
+              type="email"
+              autoComplete="email"
+              placeholder="nhanvien@plastistock.vn"
+              required
+              disabled={isUnconfigured}
+              error={errors.email?.message}
+              {...register('email')}
+            />
+
+            <Input
+              label="Mật khẩu"
+              type="password"
+              autoComplete="current-password"
+              placeholder="••••••••"
+              required
+              disabled={isUnconfigured}
+              error={errors.password?.message}
+              {...register('password')}
+            />
+
+            <Button
+              type="submit"
+              size="lg"
+              className="w-full"
+              isLoading={isSubmitting}
+              disabled={isUnconfigured}
+            >
+              {isSubmitting ? 'Đang xác thực...' : 'Đăng nhập'}
+            </Button>
+          </form>
+
+          <div className="flex items-start gap-2.5 border-t border-border pt-5 text-xs text-ink-muted">
+            <Lock className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+            <span>
+              Hai tài khoản được cấp có <strong className="font-semibold text-ink">quyền nghiệp vụ ngang nhau</strong>; bảo mật và nhật ký kiểm toán được thực thi trực tiếp tại PostgreSQL RLS và RPC.
+            </span>
+          </div>
+
+          {import.meta.env.DEV && (
+            <div className="rounded-md border border-border bg-surface p-4">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-xs font-semibold text-ink">
+                  <FlaskConical className="h-4 w-4 text-warning" aria-hidden="true" />
+                  Không gian trình diễn (DEV)
+                </div>
+                <span className="font-mono text-[10px] uppercase tracking-wider text-warning">localStorage</span>
+              </div>
+              <p className="mt-1 text-xs text-ink-muted">
+                Dùng thử 50 SKU nhựa, POS hóa đơn 80mm và WAC cục bộ. Tự động loại bỏ khỏi bản build production.
+              </p>
+              <Link
+                to="/demo"
+                className="mt-3 inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-md border border-border-strong bg-rail px-3 text-xs font-semibold text-ink hover:bg-surface-muted transition-colors"
+              >
+                Mở chế độ Demo (chỉ DEV — dữ liệu mẫu cục bộ)
+                <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </Link>
+            </div>
+          )}
+        </div>
+      </main>
     </div>
   );
 }

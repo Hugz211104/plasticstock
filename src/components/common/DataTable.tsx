@@ -39,7 +39,7 @@ export function DataTable<T>({
 }: DataTableProps<T>) {
   if (isLoading) {
     return (
-      <div className="overflow-hidden rounded-xl border border-border bg-surface">
+      <div className="overflow-hidden rounded-lg border border-border bg-surface">
         <TableSkeleton rows={4} columns={Math.min(columns.length, 5)} />
       </div>
     );
@@ -60,19 +60,19 @@ export function DataTable<T>({
   }
 
   return (
-    <div className="overflow-hidden rounded-xl border border-border bg-surface shadow-xs">
-      {/* Desktop table */}
+    <div className="overflow-hidden rounded-lg border border-border bg-surface">
+      {/* Desktop ledger table */}
       <div className="hidden overflow-x-auto md:block">
         <table className="w-full border-collapse text-left text-sm">
           {caption && <caption className="sr-only">{caption}</caption>}
-          <thead className="border-b border-border bg-surface-muted/70 text-xs font-semibold uppercase tracking-wide text-ink-muted">
+          <thead className="border-b border-border bg-rail text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
             <tr>
               {columns.map((col) => (
                 <th
                   key={col.key}
                   scope="col"
                   className={cn(
-                    'px-4 py-3 whitespace-nowrap',
+                    'px-4 py-2.5 whitespace-nowrap',
                     col.align === 'right' && 'text-right',
                     col.align === 'center' && 'text-center',
                   )}
@@ -84,7 +84,7 @@ export function DataTable<T>({
           </thead>
           <tbody className="divide-y divide-border">
             {data.map((row) => (
-              <tr key={getRowKey(row)} className="hover:bg-surface-muted/40 transition-colors">
+              <tr key={getRowKey(row)} className="hover:bg-canvas transition-colors duration-100">
                 {columns.map((col) => (
                   <td
                     key={col.key}
@@ -103,7 +103,7 @@ export function DataTable<T>({
         </table>
       </div>
 
-      {/* Mobile card list fallback */}
+      {/* Mobile stacked ledger cards */}
       <div className="divide-y divide-border md:hidden">
         {data.map((row) => (
           <div key={getRowKey(row)} className="space-y-2 p-4">
@@ -111,7 +111,9 @@ export function DataTable<T>({
               .filter((col) => !col.hideOnMobileCard)
               .map((col) => (
                 <div key={col.key} className="flex items-start justify-between gap-3 text-sm">
-                  <span className="text-xs font-medium text-ink-muted">{col.header}</span>
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-ink-muted">
+                    {col.header}
+                  </span>
                   <span className={cn('text-right text-ink', col.align === 'right' && 'tabular-nums')}>
                     {col.render(row)}
                   </span>

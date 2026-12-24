@@ -1,5 +1,6 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AuthContext, type AuthContextValue } from '@/app/providers/authContext';
 import { LoginPage } from '@/features/auth/LoginPage';
@@ -25,7 +26,11 @@ function renderWithAuth(ui: React.ReactNode, overrides: Partial<AuthContextValue
   };
 
   return {
-    ...render(<AuthContext.Provider value={value}>{ui}</AuthContext.Provider>),
+    ...render(
+      <MemoryRouter>
+        <AuthContext.Provider value={value}>{ui}</AuthContext.Provider>
+      </MemoryRouter>,
+    ),
     auth: value,
   };
 }

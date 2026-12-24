@@ -19,3 +19,6 @@ Thumbs.db
 # Supabase local temp files
 supabase/.temp/
 supabase/.branches/
+
+# Design skill scratch history
+.taste-skill/

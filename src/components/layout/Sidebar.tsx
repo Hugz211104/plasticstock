@@ -13,25 +13,25 @@ const SECTION_ORDER: readonly NavItem['section'][] = ['overview', 'catalog', 'wa
 
 function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   return (
-    <div className="flex h-full flex-col bg-surface">
-      <div className="flex h-16 items-center gap-2.5 border-b border-border px-5">
-        <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary text-white">
-          <Boxes className="h-5 w-5" aria-hidden="true" />
+    <div className="flex h-full flex-col bg-rail">
+      <div className="flex h-16 items-center gap-3 border-b border-border px-5">
+        <div className="flex h-8 w-8 items-center justify-center rounded-md bg-panel-dark text-white">
+          <Boxes className="h-4 w-4" aria-hidden="true" />
         </div>
         <div className="min-w-0">
           <p className="truncate text-sm font-bold tracking-tight text-ink">PlastiStock</p>
-          <p className="truncate text-xs text-ink-muted">Quản lý kho nhựa</p>
+          <p className="truncate font-mono text-[10px] uppercase tracking-wider text-ink-muted">Kho nhựa · v0.1</p>
         </div>
       </div>
 
-      <nav aria-label="Điều hướng chính" className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
+      <nav aria-label="Điều hướng chính" className="flex-1 overflow-y-auto px-3 py-5 space-y-6">
         {SECTION_ORDER.map((sectionKey) => {
           const items = NAV_ITEMS.filter((item) => item.section === sectionKey);
           if (items.length === 0) return null;
 
           return (
             <div key={sectionKey} className="space-y-1">
-              <p className="px-3 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+              <p className="px-3 text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-muted">
                 {NAV_SECTIONS[sectionKey]}
               </p>
               <ul className="space-y-0.5">
@@ -45,11 +45,11 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
                         onClick={onNavigate}
                         className={({ isActive }) =>
                           cn(
-                            'flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors',
+                            'relative flex min-h-10 items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-colors duration-150',
                             'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
                             isActive
-                              ? 'bg-primary-soft text-primary'
-                              : 'text-ink-muted hover:bg-surface-muted hover:text-ink',
+                              ? 'bg-surface font-semibold text-primary border border-border before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-r before:bg-primary'
+                              : 'font-medium text-ink-muted hover:bg-surface/60 hover:text-ink border border-transparent',
                           )
                         }
                       >
@@ -65,8 +65,8 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
         })}
       </nav>
 
-      <div className="border-t border-border p-4 text-xs text-ink-muted">
-        PlastiStock MVP &middot; Nền tảng v0.1
+      <div className="border-t border-border px-5 py-3.5 font-mono text-[11px] text-ink-muted">
+        1 kho · 2 tài khoản ngang quyền
       </div>
     </div>
   );

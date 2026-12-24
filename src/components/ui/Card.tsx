@@ -4,7 +4,7 @@ import { cn } from '@/utils/cn';
 export function Card({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
   return (
     <div
-      className={cn('rounded-xl border border-border bg-surface shadow-xs', className)}
+      className={cn('rounded-lg border border-border bg-surface', className)}
       {...props}
     />
   );
@@ -22,9 +22,9 @@ export function CardHeader({
   className?: string;
 }) {
   return (
-    <div className={cn('flex flex-wrap items-start justify-between gap-3 border-b border-border px-5 py-4', className)}>
+    <div className={cn('flex flex-wrap items-start justify-between gap-3 border-b border-border px-5 py-3.5', className)}>
       <div>
-        <h2 className="text-base font-semibold text-ink">{title}</h2>
+        <h2 className="text-sm font-semibold text-ink">{title}</h2>
         {description && <p className="mt-0.5 text-xs text-ink-muted">{description}</p>}
       </div>
       {action && <div className="shrink-0">{action}</div>}

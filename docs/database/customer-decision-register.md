@@ -1,0 +1,21 @@
+# PlastiStock — Customer Decision Register
+
+> **Purpose**: Tracks formal customer approval for the **6 proposed MVP defaults** (plus 1 operational auth decision) before moving draft SQL into `supabase/migrations/`.
+> **Status Warning**: Every decision below is **`PENDING`**. Do **not** assume customer approval until the customer signs off and this register is updated.
+
+| ID | Decision Area | Proposed MVP Default | Approval Status | Customer Feedback | Date Approved | Related Database / Migration / RPC Impact |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **D-01** | **Discounts** | Line-level discounts only: either fixed VND amount (`fixed_vnd`) or percentage (`percent`, 0–100). **No** document-level discount in MVP. | `PENDING` | — | — | `0003`: `stock_document_items` (`discount_type`, `discount_value`, `discount_amount`, `CHECK` constraints); no doc-level discount column on `stock_documents`. `0005`: line discount calculation inside `post_stock_document`. |
+| **D-02** | **Purchase Cost & COGS** | Track **Weighted Average Cost (WAC)** in base units with `inventory_value bigint` as source of truth; snapshot `unit_cost_snapshot` & `cogs_total_snapshot` at sale posting so historical profit stays stable. | `PENDING` | — | — | `0003`: `inventory_balances` (`average_unit_cost`, `inventory_value`), `stock_document_items` (`unit_cost_snapshot`, `cogs_total_snapshot`), `inventory_ledger` (`unit_cost_snapshot`, `value_delta`, `average_cost_after`). `0005`: WAC & zero-stock clamp logic in `post_stock_document`, `reverse_stock_document`, and `reconcile_inventory`. |
+| **D-03** | **Credit Sales** | Require a **named customer (`customer_id`)** for any unpaid or partially paid sale (`payment_status in ('unpaid','partial')`). Walk-in (`customer_id IS NULL`) allowed only for fully paid cash sales. | `PENDING` | — | — | `0003`: `CHECK (doc_type <> 'sale' OR payment_status = 'paid' OR customer_id IS NOT NULL)` on `stock_documents`. `0005`: initial-payment validation in `post_stock_document` and `payments.counterparty_type` (`'walk_in'` vs `'customer'`). |
+| **D-04** | **Payment Reversal & Refunds** | Append-only `payments` ledger with explicit reversal/refund entries (`reverses_payment_id UNIQUE`). Document reversal accounts for **all linked payments** (refuses or refunds atomically) and prevents duplicate refunds. | `PENDING` | — | — | `0003`: `payments` table (`payment_kind`, `reverses_payment_id UNIQUE`, append-only). `0005`: `record_payment`, `reverse_payment`, and `p_refund_payments` handling in `reverse_stock_document`. |
+| **D-05** | **Printing** | **Thermal receipt 80mm** layout in MVP; A4 reports as secondary follow-up. | `PENDING` | — | — | No schema blocker (uses posted snapshot columns on `stock_documents` and `stock_document_items`); impacts Phase 3 frontend print stylesheet/component only. |
+| **D-06** | **Quantities & Precision** | Store quantities as `numeric(18,3)` and conversion factors as `numeric(18,6)`. Enforce **integer quantities** for countable packaging units (`allow_fractional = false`); allow fractions only when explicitly configured (`allow_fractional = true`). | `PENDING` | — | — | `0002`: `units.is_countable`, `product_skus.allow_fractional`, `sku_unit_conversions.factor_to_base numeric(18,6)`. `0003`: `numeric(18,3)` columns on `stock_document_items`, `inventory_balances`, `inventory_ledger`. `0005`: integrality check in `post_stock_document`. |
+| **D-07** | **Account Deactivation Ops** | For the 2 equal-permission accounts, perform deactivation via **Supabase Dashboard / Admin API** (rather than in-app UI) so neither account can accidentally lock out the other. | `PENDING` | — | — | `0004`: `user_profiles` `UPDATE` policy permits editing own `full_name` only (blocks client-side `is_active` toggle). |
+
+## Sign-Off Checklist (Required Before Promoting Drafts)
+
+- [ ] Customer explicitly confirms or revises **D-01** through **D-06**.
+- [ ] Customer confirms **D-07** (or specifies alternate deactivation workflow).
+- [ ] Update `docs/business-requirements.md` statuses from `PROPOSED` to `APPROVED` (with date and approver).
+- [ ] Apply any revised SQL adjustments to `docs/database/drafts/` **before** promoting into `supabase/migrations/`.

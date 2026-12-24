@@ -33,6 +33,7 @@ All tables reside in `public`, enable RLS in the same migration, use `timestampt
 | :--- | :--- | :--- |
 | `user_profiles` | `id uuid PK FK -> auth.users`, `full_name text`, `is_active boolean`, `created_at`, `updated_at` | Equal permissions for active rows (`is_active = true`). No `role` column. |
 | `audit_logs` | `id bigint IDENTITY PK`, `actor_id uuid FK -> auth.users`, `action text`, `entity_type text`, `entity_id text`, `before_data jsonb`, `after_data jsonb`, `created_at timestamptz` | Append-only (zero client write policies); indexes `(entity_type, entity_id, created_at desc)`, `(actor_id, created_at desc)`. |
+| `idempotency_keys` | `key uuid PK`, `actor_id uuid FK -> auth.users`, `operation text`, `target_id uuid`, `request_hash text(64)`, `response jsonb`, `status text ('processing'|'completed')`, `created_at`, `completed_at` | Internal RPC-only table (zero client policies); enforces canonical `(actor_id, operation, target_id, request_hash)` validation and concurrent replay safety under `READ COMMITTED`. |
 
 ### 2.2 Catalog, Units, Per-Product Conversions & Independent Prices
 
@@ -118,7 +119,7 @@ erDiagram
 
 ## 5. Atomic RPC Contracts
 
-All write RPCs use `SECURITY DEFINER`, `SET search_path = ''`, verify `public.current_user_is_active()`, write `audit_logs` (`actor_id`, `action`, `entity_type`, `entity_id`, `before_data`, `after_data`), and revoke `EXECUTE` from `public, anon`.
+All write RPCs use `SECURITY DEFINER`, `SET search_path = ''`, verify `public.current_user_is_active()`, use `public.idempotency_keys` (`claim_idempotency_key` / `complete_idempotency_key`), follow the global lock hierarchy **`stock_documents -> payments (ORDER BY id) -> inventory_balances (ORDER BY sku_id) -> inventory_ledger`**, write `audit_logs`, and revoke `EXECUTE` from `public, anon`. See [semantic-audit-report.md](./semantic-audit-report.md) for the complete error-token contract and privilege matrix.
 
 ### 5.1 `post_stock_document(p_document_id uuid, p_idempotency_key uuid, p_initial_payment jsonb default null) -> jsonb`
 1. Verify `current_user_is_active()` (`42501` otherwise).

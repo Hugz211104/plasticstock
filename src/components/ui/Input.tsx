@@ -20,7 +20,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
 
   return (
     <div className="space-y-1.5">
-      <label htmlFor={inputId} className="block text-sm font-medium text-ink">
+      <label htmlFor={inputId} className="block text-xs font-semibold uppercase tracking-wider text-ink-muted">
         {label}
         {required && (
           <span className="ml-1 text-danger" aria-hidden="true">
@@ -35,11 +35,11 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
         aria-invalid={error ? true : undefined}
         aria-describedby={describedBy}
         className={cn(
-          'block w-full min-h-11 rounded-lg border bg-surface px-3.5 py-2 text-sm text-ink',
-          'placeholder:text-ink-muted/70 transition-colors',
-          'focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary',
+          'block w-full min-h-11 rounded-md border bg-surface px-3.5 py-2 text-sm text-ink',
+          'placeholder:text-ink-muted/60 transition-colors duration-150',
+          'focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary',
           'disabled:bg-surface-muted disabled:text-ink-muted disabled:cursor-not-allowed',
-          error ? 'border-danger focus:border-danger focus:ring-danger/20' : 'border-border',
+          error ? 'border-danger focus:border-danger focus:ring-danger/20' : 'border-border-strong',
           className,
         )}
         {...props}
