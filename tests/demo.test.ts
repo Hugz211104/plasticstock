@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEMO_CATEGORIES, createInitialDemoState } from '@/features/demo/seedData';
+import { DEMO_ACCOUNTS } from '@/features/demo/types';
+import { ROLE_LABELS, hasAnyRole } from '@/types/auth';
 import {
   applyWacInflow,
   applyWacOutflow,
@@ -80,5 +82,14 @@ describe('demo seed data and domain invariants', () => {
     const hn001 = state.products.find((p) => p.skuCode === 'HN-001')!;
     // 240 base units with carton=100, pack=10 -> "2 thùng + 4 gói"
     expect(formatPackagingBreakdown(hn001)).toBe('2 thùng + 4 gói');
+  });
+
+  it('defines 3 distinct demo and auth roles (ADMIN, SALES, WAREHOUSE)', () => {
+    expect(DEMO_ACCOUNTS.map((a) => a.role)).toEqual(['ADMIN', 'SALES', 'WAREHOUSE']);
+    expect(ROLE_LABELS.ADMIN).toBe('Quản trị viên');
+    expect(ROLE_LABELS.SALES).toBe('Nhân viên bán hàng');
+    expect(ROLE_LABELS.WAREHOUSE).toBe('Nhân viên kho');
+    expect(hasAnyRole('SALES', ['ADMIN', 'SALES'])).toBe(true);
+    expect(hasAnyRole('SALES', ['ADMIN', 'WAREHOUSE'])).toBe(false);
   });
 });

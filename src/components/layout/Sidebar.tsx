@@ -2,16 +2,26 @@ import { useEffect } from 'react';
 import { NavLink } from 'react-router';
 import { Boxes, X } from 'lucide-react';
 import { cn } from '@/utils/cn';
+import { hasAnyRole, type UserRole } from '@/types/auth';
 import { NAV_ITEMS, NAV_SECTIONS, type NavItem } from '@/components/layout/navigation';
 
 interface SidebarProps {
+  role: UserRole | null | undefined;
   mobileOpen: boolean;
   onCloseMobile: () => void;
 }
 
 const SECTION_ORDER: readonly NavItem['section'][] = ['overview', 'catalog', 'warehouse', 'admin'];
 
-function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
+function SidebarContent({
+  role,
+  onNavigate,
+}: {
+  role: UserRole | null | undefined;
+  onNavigate?: () => void;
+}) {
+  const visibleItems = NAV_ITEMS.filter((item) => hasAnyRole(role, item.allowedRoles));
+
   return (
     <div className="flex h-full flex-col bg-rail">
       <div className="flex h-16 items-center gap-3 border-b border-border px-5">
@@ -26,7 +36,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
 
       <nav aria-label="Điều hướng chính" className="flex-1 overflow-y-auto px-3 py-5 space-y-6">
         {SECTION_ORDER.map((sectionKey) => {
-          const items = NAV_ITEMS.filter((item) => item.section === sectionKey);
+          const items = visibleItems.filter((item) => item.section === sectionKey);
           if (items.length === 0) return null;
 
           return (
@@ -66,13 +76,13 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
       </nav>
 
       <div className="border-t border-border px-5 py-3.5 font-mono text-[11px] text-ink-muted">
-        1 kho · 2 tài khoản ngang quyền
+        Admin · Bán hàng · Kho
       </div>
     </div>
   );
 }
 
-export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
+export function Sidebar({ role, mobileOpen, onCloseMobile }: SidebarProps) {
   useEffect(() => {
     if (!mobileOpen) return;
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -88,7 +98,7 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
     <>
       {/* Desktop sidebar */}
       <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:block lg:w-64 lg:border-r lg:border-border">
-        <SidebarContent />
+        <SidebarContent role={role} />
       </aside>
 
       {/* Mobile drawer */}
@@ -108,7 +118,7 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
             >
               <X className="h-5 w-5" aria-hidden="true" />
             </button>
-            <SidebarContent onNavigate={onCloseMobile} />
+            <SidebarContent role={role} onNavigate={onCloseMobile} />
           </div>
         </div>
       )}

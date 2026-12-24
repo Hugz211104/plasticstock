@@ -357,7 +357,8 @@ export function createInitialDemoState(): DemoState {
   );
 
   return {
-    version: 1,
+    version: 2,
+    activeRole: 'ADMIN',
     products,
     transactions,
     movements,

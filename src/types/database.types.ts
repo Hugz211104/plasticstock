@@ -20,6 +20,7 @@ export type DiscountType = 'none' | 'fixed_vnd' | 'percent';
 export type PaymentDirection = 'in' | 'out';
 export type PaymentKind = 'payment' | 'refund' | 'reversal';
 export type CounterpartyType = 'customer' | 'supplier' | 'walk_in';
+export type UserRoleType = 'ADMIN' | 'SALES' | 'WAREHOUSE';
 
 export interface Database {
   public: {
@@ -28,6 +29,7 @@ export interface Database {
         Row: {
           id: string;
           full_name: string;
+          role: UserRoleType;
           is_active: boolean;
           created_at: string;
           updated_at: string;
@@ -35,12 +37,15 @@ export interface Database {
         Insert: {
           id: string;
           full_name: string;
+          role?: UserRoleType;
           is_active?: boolean;
           created_at?: string;
           updated_at?: string;
         };
         Update: {
           full_name?: string;
+          role?: UserRoleType;
+          is_active?: boolean;
           updated_at?: string;
         };
         Relationships: [];

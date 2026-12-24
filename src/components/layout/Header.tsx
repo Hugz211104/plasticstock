@@ -1,6 +1,7 @@
 import { LogOut, Menu } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
+import { ROLE_LABELS } from '@/types/auth';
 import { useAuth } from '@/hooks/useAuth';
 
 interface HeaderProps {
@@ -12,7 +13,7 @@ export function Header({ title, onOpenMobileMenu }: HeaderProps) {
   const { user, profile, signOut } = useAuth();
 
   const displayName = profile?.full_name || user?.email || 'Tài khoản nội bộ';
-  const accountLabel = profile?.is_active ? 'Đang hoạt động' : 'Chưa đồng bộ hồ sơ';
+  const accountLabel = profile ? ROLE_LABELS[profile.role] : 'Chưa gán vai trò';
 
   return (
     <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-3 border-b border-border bg-surface/95 px-4 backdrop-blur-xs sm:px-6">

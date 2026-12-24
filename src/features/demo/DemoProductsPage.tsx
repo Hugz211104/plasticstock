@@ -12,6 +12,8 @@ import type { DemoProduct } from '@/features/demo/types';
 
 export function DemoProductsPage() {
   const { state, updateProductUnit } = useDemo();
+  const canEditConversion = state.activeRole === 'ADMIN' || state.activeRole === 'WAREHOUSE';
+  const canEditPrice = state.activeRole === 'ADMIN';
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState<string>('ALL');
   const [editing, setEditing] = useState<{
@@ -53,23 +55,35 @@ export function DemoProductsPage() {
     const pp = Number(editing.packPrice);
     const ip = Number(editing.itemPrice);
 
-    const r1 = updateProductUnit(editing.productId, 'thung', { factorToBase: cf, sellingPrice: cp });
+    const r1 = updateProductUnit(editing.productId, 'thung', {
+      factorToBase: cf,
+      ...(canEditPrice ? { sellingPrice: cp } : {}),
+    });
     if (!r1.ok) {
       setFeedback(r1.error);
       return;
     }
-    const r2 = updateProductUnit(editing.productId, 'goi', { factorToBase: pf, sellingPrice: pp });
+    const r2 = updateProductUnit(editing.productId, 'goi', {
+      factorToBase: pf,
+      ...(canEditPrice ? { sellingPrice: pp } : {}),
+    });
     if (!r2.ok) {
       setFeedback(r2.error);
       return;
     }
-    const r3 = updateProductUnit(editing.productId, 'cai', { sellingPrice: ip });
-    if (!r3.ok) {
-      setFeedback(r3.error);
-      return;
+    if (canEditPrice) {
+      const r3 = updateProductUnit(editing.productId, 'cai', { sellingPrice: ip });
+      if (!r3.ok) {
+        setFeedback(r3.error);
+        return;
+      }
     }
 
-    setFeedback('Đã cập nhật quy đổi & giá bán độc lập (hóa đơn cũ giữ nguyên snapshot).');
+    setFeedback(
+      canEditPrice
+        ? 'Đã cập nhật quy đổi & giá bán độc lập (hóa đơn cũ giữ nguyên snapshot).'
+        : 'Đã cập nhật hệ số quy đổi đóng gói (chỉ Admin được phép sửa giá bán).',
+    );
     setEditing(null);
   };
 
@@ -127,14 +141,17 @@ export function DemoProductsPage() {
     },
     {
       key: 'action',
-      header: 'Sửa',
+      header: 'Thao tác',
       align: 'center',
-      render: (p) => (
-        <Button variant="outline" size="sm" onClick={() => startEdit(p)}>
-          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-          Giá/QĐ
-        </Button>
-      ),
+      render: (p) =>
+        canEditConversion ? (
+          <Button variant="outline" size="sm" onClick={() => startEdit(p)}>
+            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+            {canEditPrice ? 'Giá/QĐ' : 'Sửa QĐ'}
+          </Button>
+        ) : (
+          <Badge tone="neutral">Chỉ xem</Badge>
+        ),
     },
   ];
 
@@ -222,33 +239,36 @@ export function DemoProductsPage() {
                 />
               </label>
               <label className="text-xs font-medium text-ink-muted">
-                Giá Thùng (VND)
+                Giá Thùng (VND) {!canEditPrice && '(Chỉ Admin)'}
                 <input
                   type="number"
                   min={0}
+                  disabled={!canEditPrice}
                   value={editing.cartonPrice}
                   onChange={(e) => setEditing({ ...editing, cartonPrice: e.target.value })}
-                  className="mt-1 block w-full min-h-10 rounded-lg border border-border px-3 text-sm text-ink"
+                  className="mt-1 block w-full min-h-10 rounded-md border border-border px-3 text-sm text-ink disabled:bg-surface-muted disabled:text-ink-muted"
                 />
               </label>
               <label className="text-xs font-medium text-ink-muted">
-                Giá Gói (VND)
+                Giá Gói (VND) {!canEditPrice && '(Chỉ Admin)'}
                 <input
                   type="number"
                   min={0}
+                  disabled={!canEditPrice}
                   value={editing.packPrice}
                   onChange={(e) => setEditing({ ...editing, packPrice: e.target.value })}
-                  className="mt-1 block w-full min-h-10 rounded-lg border border-border px-3 text-sm text-ink"
+                  className="mt-1 block w-full min-h-10 rounded-md border border-border px-3 text-sm text-ink disabled:bg-surface-muted disabled:text-ink-muted"
                 />
               </label>
               <label className="text-xs font-medium text-ink-muted">
-                Giá Cái (VND)
+                Giá Cái (VND) {!canEditPrice && '(Chỉ Admin)'}
                 <input
                   type="number"
                   min={0}
+                  disabled={!canEditPrice}
                   value={editing.itemPrice}
                   onChange={(e) => setEditing({ ...editing, itemPrice: e.target.value })}
-                  className="mt-1 block w-full min-h-10 rounded-lg border border-border px-3 text-sm text-ink"
+                  className="mt-1 block w-full min-h-10 rounded-md border border-border px-3 text-sm text-ink disabled:bg-surface-muted disabled:text-ink-muted"
                 />
               </label>
             </div>

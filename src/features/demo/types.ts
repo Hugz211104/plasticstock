@@ -2,6 +2,39 @@ export type DemoUnitCode = 'thung' | 'goi' | 'cai';
 export type DemoDiscountType = 'none' | 'fixed_vnd' | 'percent';
 export type DemoPaymentMethod = 'cash' | 'bank_transfer';
 export type DemoDocType = 'receive' | 'issue' | 'sale' | 'adjust';
+export type DemoRole = 'ADMIN' | 'SALES' | 'WAREHOUSE';
+
+export interface DemoAccount {
+  role: DemoRole;
+  name: string;
+  label: string;
+  shortDesc: string;
+  defaultPath: string;
+}
+
+export const DEMO_ACCOUNTS: readonly DemoAccount[] = [
+  {
+    role: 'ADMIN',
+    name: 'Nguyễn Minh (Admin)',
+    label: 'Quản trị viên (Admin)',
+    shortDesc: 'Toàn quyền: sản phẩm, giá bán, POS, kho, báo cáo lãi lỗ',
+    defaultPath: '/demo',
+  },
+  {
+    role: 'SALES',
+    name: 'Trần Lan (Bán hàng)',
+    label: 'Nhân viên bán hàng',
+    shortDesc: 'Bán hàng POS, in 80mm, xem tồn & giá (ẩn giá vốn & kho)',
+    defaultPath: '/demo/pos',
+  },
+  {
+    role: 'WAREHOUSE',
+    name: 'Lê Hùng (Kho)',
+    label: 'Nhân viên kho',
+    shortDesc: 'Nhập thùng, xuất kho, kiểm kê, sửa quy đổi (ẩn POS & lãi lỗ)',
+    defaultPath: '/demo/inventory',
+  },
+];
 
 export interface DemoUnitConfig {
   code: DemoUnitCode;
@@ -77,6 +110,7 @@ export interface DemoMovement {
 
 export interface DemoState {
   version: number;
+  activeRole: DemoRole;
   products: DemoProduct[];
   transactions: DemoTransaction[];
   movements: DemoMovement[];

@@ -1,8 +1,10 @@
 import { createContext } from 'react';
 import type {
+  DemoAccount,
   DemoActionResult,
   DemoCartItemInput,
   DemoPaymentMethod,
+  DemoRole,
   DemoState,
   DemoTransaction,
   DemoUnitCode,
@@ -10,6 +12,8 @@ import type {
 
 export interface DemoContextValue {
   state: DemoState;
+  activeAccount: DemoAccount;
+  setActiveRole: (role: DemoRole) => void;
   resetDemo: () => void;
   updateProductUnit: (
     productId: string,

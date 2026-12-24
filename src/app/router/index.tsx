@@ -2,8 +2,10 @@ import { lazy, Suspense, type ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router';
 import { useAuth } from '@/hooks/useAuth';
 import { isDemoEnabled } from '@/lib/env';
+import { hasAnyRole, type UserRole } from '@/types/auth';
 import { AppShell } from '@/components/layout/AppShell';
 import { LoadingState } from '@/components/common/LoadingState';
+import { ErrorState } from '@/components/common/ErrorState';
 import { LoginPage } from '@/features/auth/LoginPage';
 import { ProductsPage } from '@/features/products/ProductsPage';
 import { CategoriesPage } from '@/features/categories/CategoriesPage';
@@ -60,6 +62,25 @@ function PublicOnlyRoute({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+function RoleGuard({
+  allowed,
+  children,
+}: {
+  allowed: readonly UserRole[];
+  children: ReactNode;
+}) {
+  const { profile } = useAuth();
+  if (!hasAnyRole(profile?.role, allowed)) {
+    return (
+      <ErrorState
+        title="Không có quyền truy cập"
+        message="Tài khoản của bạn không có quyền mở chức năng này. Vui lòng liên hệ Quản trị viên."
+      />
+    );
+  }
+  return <>{children}</>;
+}
+
 export function AppRoutes() {
   return (
     <Routes>
@@ -99,13 +120,48 @@ export function AppRoutes() {
           }
         />
         <Route path="products" element={<ProductsPage />} />
-        <Route path="categories" element={<CategoriesPage />} />
-        <Route path="suppliers" element={<SuppliersPage />} />
+        <Route
+          path="categories"
+          element={
+            <RoleGuard allowed={['ADMIN', 'WAREHOUSE']}>
+              <CategoriesPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="suppliers"
+          element={
+            <RoleGuard allowed={['ADMIN', 'WAREHOUSE']}>
+              <SuppliersPage />
+            </RoleGuard>
+          }
+        />
         <Route path="inventory" element={<InventoryPage />} />
-        <Route path="receipts" element={<ReceiptsPage />} />
+        <Route
+          path="receipts"
+          element={
+            <RoleGuard allowed={['ADMIN', 'WAREHOUSE']}>
+              <ReceiptsPage />
+            </RoleGuard>
+          }
+        />
         <Route path="issues" element={<IssuesPage />} />
-        <Route path="reports" element={<ReportsPage />} />
-        <Route path="users" element={<UsersPage />} />
+        <Route
+          path="reports"
+          element={
+            <RoleGuard allowed={['ADMIN']}>
+              <ReportsPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="users"
+          element={
+            <RoleGuard allowed={['ADMIN']}>
+              <UsersPage />
+            </RoleGuard>
+          }
+        />
       </Route>
 
       <Route path="*" element={<Navigate to="/" replace />} />

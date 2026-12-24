@@ -68,8 +68,8 @@ export function LoginPage() {
               <dd className="mt-1 text-lg font-medium text-white">1 kho</dd>
             </div>
             <div className="pl-4">
-              <dt className="text-[10px] uppercase tracking-wider text-white/50">Tài khoản</dt>
-              <dd className="mt-1 text-lg font-medium text-white">2 ngang quyền</dd>
+              <dt className="text-[10px] uppercase tracking-wider text-white/50">Phân quyền</dt>
+              <dd className="mt-1 text-lg font-medium text-white">3 vai trò</dd>
             </div>
           </dl>
         </div>
@@ -177,29 +177,54 @@ export function LoginPage() {
           <div className="flex items-start gap-2.5 border-t border-border pt-5 text-xs text-ink-muted">
             <Lock className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
             <span>
-              Hai tài khoản được cấp có <strong className="font-semibold text-ink">quyền nghiệp vụ ngang nhau</strong>; bảo mật và nhật ký kiểm toán được thực thi trực tiếp tại PostgreSQL RLS và RPC.
+              Hệ thống phân quyền 3 nhóm tài khoản (<strong className="font-semibold text-ink">Admin · Nhân viên bán hàng · Nhân viên kho</strong>), kiểm soát tại PostgreSQL RLS và RPC.
             </span>
           </div>
 
           {isDemoEnabled && (
-            <div className="rounded-md border border-border bg-surface p-4">
+            <div className="rounded-md border border-border bg-surface p-4 space-y-3">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 text-xs font-semibold text-ink">
                   <FlaskConical className="h-4 w-4 text-warning" aria-hidden="true" />
-                  Không gian trình diễn (DEMO)
+                  Xem thử Demo theo 3 loại tài khoản
                 </div>
                 <span className="font-mono text-[10px] uppercase tracking-wider text-warning">localStorage</span>
               </div>
-              <p className="mt-1 text-xs text-ink-muted">
-                Dùng thử 50 SKU nhựa, POS hóa đơn 80mm và WAC cục bộ trên trình duyệt (không kết nối Supabase).
+              <p className="text-xs text-ink-muted">
+                Chọn vai trò để trải nghiệm giao diện &amp; phân quyền với 50 SKU nhựa mẫu (có thể chuyển đổi vai trò bất cứ lúc nào bên trong Demo):
               </p>
-              <Link
-                to="/demo"
-                className="mt-3 inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-md border border-border-strong bg-rail px-3 text-xs font-semibold text-ink hover:bg-surface-muted transition-colors"
-              >
-                Mở chế độ Demo (dữ liệu mẫu cục bộ)
-                <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-              </Link>
+              <div className="grid gap-2">
+                <Link
+                  to="/demo?role=ADMIN"
+                  className="flex items-center justify-between rounded-md border border-primary/40 bg-primary-soft/60 px-3.5 py-2.5 text-left transition-colors hover:bg-primary-soft"
+                >
+                  <div>
+                    <p className="text-xs font-semibold text-primary">1. Quản trị viên (Admin)</p>
+                    <p className="text-[11px] text-ink-muted">Toàn quyền: POS, Kho, Giá bán, Báo cáo lãi lỗ</p>
+                  </div>
+                  <ArrowUpRight className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+                </Link>
+                <Link
+                  to="/demo/pos?role=SALES"
+                  className="flex items-center justify-between rounded-md border border-border-strong bg-rail px-3.5 py-2.5 text-left transition-colors hover:bg-surface-muted"
+                >
+                  <div>
+                    <p className="text-xs font-semibold text-ink">2. Nhân viên bán hàng</p>
+                    <p className="text-[11px] text-ink-muted">Bán hàng POS, in hóa đơn 80mm, xem tồn &amp; giá bán</p>
+                  </div>
+                  <ArrowUpRight className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
+                </Link>
+                <Link
+                  to="/demo/inventory?role=WAREHOUSE"
+                  className="flex items-center justify-between rounded-md border border-border-strong bg-rail px-3.5 py-2.5 text-left transition-colors hover:bg-surface-muted"
+                >
+                  <div>
+                    <p className="text-xs font-semibold text-ink">3. Nhân viên kho</p>
+                    <p className="text-[11px] text-ink-muted">Nhập thùng, xuất kho, kiểm kê, điều chỉnh quy đổi</p>
+                  </div>
+                  <ArrowUpRight className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
+                </Link>
+              </div>
             </div>
           )}
         </div>

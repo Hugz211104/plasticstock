@@ -3,9 +3,11 @@ import { Outlet, useLocation } from 'react-router';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { Header } from '@/components/layout/Header';
 import { NAV_ITEMS } from '@/components/layout/navigation';
+import { useAuth } from '@/hooks/useAuth';
 
 export function AppShell() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const { profile } = useAuth();
   const { pathname } = useLocation();
 
   const currentNav = NAV_ITEMS.find((item) =>
@@ -15,6 +17,7 @@ export function AppShell() {
   return (
     <div className="min-h-screen bg-canvas text-ink">
       <Sidebar
+        role={profile?.role}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
       />

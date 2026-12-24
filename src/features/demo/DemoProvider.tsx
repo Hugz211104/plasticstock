@@ -7,36 +7,64 @@ import {
   computeLineAmounts,
 } from '@/features/demo/demoMath';
 import { DemoContext, type DemoContextValue } from '@/features/demo/demoContext';
-import type {
-  DemoActionResult,
-  DemoCartItemInput,
-  DemoLineSnapshot,
-  DemoMovement,
-  DemoPaymentMethod,
-  DemoState,
-  DemoTransaction,
-  DemoUnitCode,
+import {
+  DEMO_ACCOUNTS,
+  type DemoAccount,
+  type DemoActionResult,
+  type DemoCartItemInput,
+  type DemoLineSnapshot,
+  type DemoMovement,
+  type DemoPaymentMethod,
+  type DemoRole,
+  type DemoState,
+  type DemoTransaction,
+  type DemoUnitCode,
 } from '@/features/demo/types';
 
 // Completely isolated local storage namespace — never touches Supabase state
 const DEMO_STORAGE_KEY = 'plastistock_demo_v1';
 
+function isValidDemoRole(value: unknown): value is DemoRole {
+  return value === 'ADMIN' || value === 'SALES' || value === 'WAREHOUSE';
+}
+
+function readInitialRoleFromQuery(): DemoRole | null {
+  try {
+    const param = new URLSearchParams(window.location.search).get('role')?.toUpperCase();
+    return isValidDemoRole(param) ? param : null;
+  } catch {
+    return null;
+  }
+}
+
 function loadDemoState(): DemoState {
+  const queryRole = readInitialRoleFromQuery();
   try {
     const raw = window.localStorage.getItem(DEMO_STORAGE_KEY);
-    if (!raw) return createInitialDemoState();
+    if (!raw) {
+      const fresh = createInitialDemoState();
+      return queryRole ? { ...fresh, activeRole: queryRole } : fresh;
+    }
     const parsed = JSON.parse(raw) as Partial<DemoState>;
     if (
-      parsed.version !== 1 ||
+      (parsed.version !== 1 && parsed.version !== 2) ||
       !Array.isArray(parsed.products) ||
       !Array.isArray(parsed.transactions) ||
       !Array.isArray(parsed.movements)
     ) {
-      return createInitialDemoState();
+      const fresh = createInitialDemoState();
+      return queryRole ? { ...fresh, activeRole: queryRole } : fresh;
     }
-    return parsed as DemoState;
+    const activeRole: DemoRole =
+      queryRole ?? (isValidDemoRole(parsed.activeRole) ? parsed.activeRole : 'ADMIN');
+    return {
+      ...(parsed as DemoState),
+      version: 2,
+      activeRole,
+    };
   } catch {
-    return createInitialDemoState();
+    const fresh = createInitialDemoState();
+    return queryRole ? { ...fresh, activeRole: queryRole } : fresh;
   }
 }
 
@@ -51,9 +79,16 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     }
   }, [state]);
 
+  const activeAccount: DemoAccount =
+    DEMO_ACCOUNTS.find((a) => a.role === state.activeRole) ?? DEMO_ACCOUNTS[0]!;
+
+  const setActiveRole = useCallback((role: DemoRole) => {
+    setState((prev) => ({ ...prev, activeRole: role }));
+  }, []);
+
   const resetDemo = useCallback(() => {
     const fresh = createInitialDemoState();
-    setState(fresh);
+    setState((prev) => ({ ...fresh, activeRole: prev.activeRole }));
     try {
       window.localStorage.removeItem(DEMO_STORAGE_KEY);
     } catch {
@@ -67,6 +102,12 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       unitCode: DemoUnitCode,
       patch: { factorToBase?: number; sellingPrice?: number },
     ): DemoActionResult => {
+      if (state.activeRole === 'SALES') {
+        return { ok: false, error: 'Nhân viên bán hàng không có quyền chỉnh sửa giá bán hoặc quy đổi.' };
+      }
+      if (state.activeRole === 'WAREHOUSE' && patch.sellingPrice !== undefined) {
+        return { ok: false, error: 'Nhân viên kho chỉ được sửa hệ số quy đổi, không được sửa giá bán.' };
+      }
       if (patch.factorToBase !== undefined) {
         if (unitCode === 'cai' && patch.factorToBase !== 1) {
           return { ok: false, error: 'Đơn vị cơ bản (Cái) phải có hệ số quy đổi bằng 1.' };
@@ -100,7 +141,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       }));
       return { ok: true, data: undefined };
     },
-    [],
+    [state.activeRole],
   );
 
   const createSale = useCallback(
@@ -109,6 +150,9 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       paymentMethod: DemoPaymentMethod,
       note?: string,
     ): DemoActionResult<DemoTransaction> => {
+      if (state.activeRole === 'WAREHOUSE') {
+        return { ok: false, error: 'Nhân viên kho không có quyền tạo hóa đơn bán hàng (POS).' };
+      }
       if (items.length === 0) {
         return { ok: false, error: 'Giỏ hàng đang trống.' };
       }
@@ -204,7 +248,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
         docNumber,
         docType: 'sale',
         createdAt: nowIso,
-        actorName: 'Tài khoản Demo',
+        actorName: activeAccount.name,
         paymentMethod,
         note: note?.trim() || undefined,
         subtotalAmount,
@@ -224,7 +268,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
 
       return { ok: true, data: tx };
     },
-    [state],
+    [state, activeAccount.name],
   );
 
   const receiveStock = useCallback(
@@ -234,6 +278,9 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       cartonCost: number,
       note?: string,
     ): DemoActionResult<DemoTransaction> => {
+      if (state.activeRole === 'SALES') {
+        return { ok: false, error: 'Nhân viên bán hàng không có quyền nhập kho.' };
+      }
       if (!Number.isInteger(cartons) || cartons <= 0) {
         return { ok: false, error: 'Số thùng nhập phải là số nguyên lớn hơn 0.' };
       }
@@ -256,7 +303,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
         docNumber,
         docType: 'receive',
         createdAt: nowIso,
-        actorName: 'Tài khoản Demo',
+        actorName: activeAccount.name,
         note: note?.trim() || undefined,
         subtotalAmount: inflowValue,
         discountTotal: 0,
@@ -314,7 +361,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
 
       return { ok: true, data: tx };
     },
-    [state],
+    [state, activeAccount.name],
   );
 
   const issueStock = useCallback(
@@ -324,6 +371,9 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       quantity: number,
       note?: string,
     ): DemoActionResult<DemoTransaction> => {
+      if (state.activeRole === 'SALES') {
+        return { ok: false, error: 'Nhân viên bán hàng không có quyền xuất kho thủ công (hãy dùng màn hình POS).' };
+      }
       if (!Number.isInteger(quantity) || quantity <= 0) {
         return { ok: false, error: 'Số lượng xuất phải là số nguyên lớn hơn 0.' };
       }
@@ -349,7 +399,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
         docNumber,
         docType: 'issue',
         createdAt: nowIso,
-        actorName: 'Tài khoản Demo',
+        actorName: activeAccount.name,
         note: note?.trim() || undefined,
         subtotalAmount: wacRes.cogsTotal,
         discountTotal: 0,
@@ -407,7 +457,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
 
       return { ok: true, data: tx };
     },
-    [state],
+    [state, activeAccount.name],
   );
 
   const adjustStock = useCallback(
@@ -417,6 +467,9 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       reason: string,
       unitCostIfZero?: number,
     ): DemoActionResult<DemoTransaction> => {
+      if (state.activeRole === 'SALES') {
+        return { ok: false, error: 'Nhân viên bán hàng không có quyền điều chỉnh kiểm kê kho.' };
+      }
       if (!Number.isInteger(qtyDelta) || qtyDelta === 0) {
         return { ok: false, error: 'Chênh lệch kiểm kê phải là số nguyên khác 0.' };
       }
@@ -477,7 +530,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
         docNumber,
         docType: 'adjust',
         createdAt: nowIso,
-        actorName: 'Tài khoản Demo',
+        actorName: activeAccount.name,
         note: reason.trim(),
         subtotalAmount: Math.abs(valueDelta),
         discountTotal: 0,
@@ -535,12 +588,22 @@ export function DemoProvider({ children }: { children: ReactNode }) {
 
       return { ok: true, data: tx };
     },
-    [state],
+    [state, activeAccount.name],
   );
 
   const value = useMemo<DemoContextValue>(
-    () => ({ state, resetDemo, updateProductUnit, createSale, receiveStock, issueStock, adjustStock }),
-    [state, resetDemo, updateProductUnit, createSale, receiveStock, issueStock, adjustStock],
+    () => ({
+      state,
+      activeAccount,
+      setActiveRole,
+      resetDemo,
+      updateProductUnit,
+      createSale,
+      receiveStock,
+      issueStock,
+      adjustStock,
+    }),
+    [state, activeAccount, setActiveRole, resetDemo, updateProductUnit, createSale, receiveStock, issueStock, adjustStock],
   );
 
   return <DemoContext.Provider value={value}>{children}</DemoContext.Provider>;
