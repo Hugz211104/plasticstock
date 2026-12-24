@@ -40,3 +40,11 @@ export function validateEnv(raw: Record<string, unknown>): EnvValidationResult {
 export const envResult: EnvValidationResult = validateEnv(
   import.meta.env as unknown as Record<string, unknown>,
 );
+
+/**
+ * Demo mode is enabled in local DEV or when explicitly opted in via VITE_ENABLE_DEMO=true
+ * (e.g., staging/preview demonstrations before connecting real Supabase).
+ * Remove VITE_ENABLE_DEMO before real production launch.
+ */
+export const isDemoEnabled: boolean =
+  import.meta.env.DEV || import.meta.env.VITE_ENABLE_DEMO === 'true';

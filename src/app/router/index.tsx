@@ -1,6 +1,7 @@
 import { lazy, Suspense, type ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router';
 import { useAuth } from '@/hooks/useAuth';
+import { isDemoEnabled } from '@/lib/env';
 import { AppShell } from '@/components/layout/AppShell';
 import { LoadingState } from '@/components/common/LoadingState';
 import { LoginPage } from '@/features/auth/LoginPage';
@@ -17,8 +18,8 @@ const DashboardPage = lazy(() =>
   import('@/features/dashboard/DashboardPage').then((m) => ({ default: m.DashboardPage })),
 );
 
-// Strictly dev-only lazy bundle: Vite eliminates this branch and chunk in production builds.
-const DemoApp = import.meta.env.DEV
+// Enabled in DEV or when explicitly opted in via VITE_ENABLE_DEMO=true.
+const DemoApp = isDemoEnabled
   ? lazy(() => import('@/features/demo/DemoApp').then((m) => ({ default: m.DemoApp })))
   : null;
 
@@ -71,7 +72,7 @@ export function AppRoutes() {
         }
       />
 
-      {import.meta.env.DEV && DemoApp && (
+      {isDemoEnabled && DemoApp && (
         <Route
           path="/demo/*"
           element={

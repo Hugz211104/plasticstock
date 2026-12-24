@@ -4,6 +4,7 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { AlertCircle, ArrowUpRight, Boxes, FlaskConical, Lock } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
+import { isDemoEnabled } from '@/lib/env';
 import { loginSchema, type LoginFormValues } from '@/features/auth/authSchema';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -180,23 +181,23 @@ export function LoginPage() {
             </span>
           </div>
 
-          {import.meta.env.DEV && (
+          {isDemoEnabled && (
             <div className="rounded-md border border-border bg-surface p-4">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 text-xs font-semibold text-ink">
                   <FlaskConical className="h-4 w-4 text-warning" aria-hidden="true" />
-                  Không gian trình diễn (DEV)
+                  Không gian trình diễn (DEMO)
                 </div>
                 <span className="font-mono text-[10px] uppercase tracking-wider text-warning">localStorage</span>
               </div>
               <p className="mt-1 text-xs text-ink-muted">
-                Dùng thử 50 SKU nhựa, POS hóa đơn 80mm và WAC cục bộ. Tự động loại bỏ khỏi bản build production.
+                Dùng thử 50 SKU nhựa, POS hóa đơn 80mm và WAC cục bộ trên trình duyệt (không kết nối Supabase).
               </p>
               <Link
                 to="/demo"
                 className="mt-3 inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-md border border-border-strong bg-rail px-3 text-xs font-semibold text-ink hover:bg-surface-muted transition-colors"
               >
-                Mở chế độ Demo (chỉ DEV — dữ liệu mẫu cục bộ)
+                Mở chế độ Demo (dữ liệu mẫu cục bộ)
                 <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
               </Link>
             </div>
