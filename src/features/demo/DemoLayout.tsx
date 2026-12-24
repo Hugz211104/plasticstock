@@ -172,9 +172,9 @@ export function DemoLayout() {
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-warning/30 bg-warning-soft px-4 py-2 text-xs text-warning sm:px-6 print:hidden">
           <p className="flex items-center gap-1.5 font-semibold">
             <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
-            DỮ LIỆU DEMO — Lưu cục bộ trên trình duyệt (localStorage), không kết nối Supabase và không đồng bộ nhiều thiết bị.
+            PHIÊN BẢN DÙNG THỬ — Dữ liệu mẫu minh họa (lưu tạm trên thiết bị này để trải nghiệm).
           </p>
-          <Badge tone="warning">DEMO MODE</Badge>
+          <Badge tone="warning">BẢN DEMO</Badge>
         </div>
 
         <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-3 border-b border-border bg-surface/95 px-4 backdrop-blur-xs sm:px-6 print:hidden">

@@ -14,6 +14,8 @@ export function LoginPage() {
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const isUnconfigured = status === 'unconfigured';
+  const showHostedDemoLanding = isDemoEnabled && isUnconfigured && !import.meta.env.DEV;
+  const showDevEnvWarning = isUnconfigured && import.meta.env.DEV;
 
   const {
     register,
@@ -75,8 +77,8 @@ export function LoginPage() {
         </div>
 
         <div className="flex items-center justify-between border-t border-white/10 pt-5 font-mono text-[11px] text-white/45">
-          <span>PostgreSQL RLS · Atomic RPC</span>
-          <span>vi-VN · Asia/Ho_Chi_Minh</span>
+          <span>PlastiStock · Quản lý kho nhựa</span>
+          <span>vi-VN · GMT+7</span>
         </div>
       </aside>
 
@@ -94,13 +96,17 @@ export function LoginPage() {
           </div>
 
           <div className="space-y-1.5 border-b border-border pb-5">
-            <h2 className="text-2xl font-semibold tracking-tight text-ink">Đăng nhập hệ thống</h2>
+            <h2 className="text-2xl font-semibold tracking-tight text-ink">
+              {showHostedDemoLanding ? 'Trải nghiệm PlastiStock' : 'Đăng nhập hệ thống'}
+            </h2>
             <p className="text-sm text-ink-muted">
-              Sử dụng tài khoản nội bộ được cấp cho cửa hàng.
+              {showHostedDemoLanding
+                ? 'Chọn 1 trong 3 vai trò bên dưới để xem thử giao diện và phân quyền thực tế.'
+                : 'Sử dụng tài khoản nội bộ được cấp cho cửa hàng.'}
             </p>
           </div>
 
-          {isUnconfigured && (
+          {showDevEnvWarning && (
             <div
               role="alert"
               className="rounded-md border border-warning/40 bg-warning-soft/80 p-4 text-xs text-warning space-y-1.5"
@@ -121,7 +127,7 @@ export function LoginPage() {
             </div>
           )}
 
-          {sessionNotice && (
+          {!showHostedDemoLanding && sessionNotice && (
             <div
               role="status"
               aria-live="polite"
@@ -131,7 +137,7 @@ export function LoginPage() {
             </div>
           )}
 
-          {submitError && (
+          {!showHostedDemoLanding && submitError && (
             <div
               role="alert"
               className="rounded-md border border-danger/35 bg-danger-soft/80 p-3.5 text-xs font-medium text-danger"
@@ -140,58 +146,53 @@ export function LoginPage() {
             </div>
           )}
 
-          <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-5">
-            <Input
-              label="Email"
-              type="email"
-              autoComplete="email"
-              placeholder="nhanvien@plastistock.vn"
-              required
-              disabled={isUnconfigured}
-              error={errors.email?.message}
-              {...register('email')}
-            />
+          {!showHostedDemoLanding && (
+            <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-5">
+              <Input
+                label="Email"
+                type="email"
+                autoComplete="email"
+                placeholder="nhanvien@plastistock.vn"
+                required
+                disabled={isUnconfigured}
+                error={errors.email?.message}
+                {...register('email')}
+              />
 
-            <Input
-              label="Mật khẩu"
-              type="password"
-              autoComplete="current-password"
-              placeholder="••••••••"
-              required
-              disabled={isUnconfigured}
-              error={errors.password?.message}
-              {...register('password')}
-            />
+              <Input
+                label="Mật khẩu"
+                type="password"
+                autoComplete="current-password"
+                placeholder="••••••••"
+                required
+                disabled={isUnconfigured}
+                error={errors.password?.message}
+                {...register('password')}
+              />
 
-            <Button
-              type="submit"
-              size="lg"
-              className="w-full"
-              isLoading={isSubmitting}
-              disabled={isUnconfigured}
-            >
-              {isSubmitting ? 'Đang xác thực...' : 'Đăng nhập'}
-            </Button>
-          </form>
-
-          <div className="flex items-start gap-2.5 border-t border-border pt-5 text-xs text-ink-muted">
-            <Lock className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-            <span>
-              Hệ thống phân quyền 3 nhóm tài khoản (<strong className="font-semibold text-ink">Admin · Nhân viên bán hàng · Nhân viên kho</strong>), kiểm soát tại PostgreSQL RLS và RPC.
-            </span>
-          </div>
+              <Button
+                type="submit"
+                size="lg"
+                className="w-full"
+                isLoading={isSubmitting}
+                disabled={isUnconfigured}
+              >
+                {isSubmitting ? 'Đang xác thực...' : 'Đăng nhập'}
+              </Button>
+            </form>
+          )}
 
           {isDemoEnabled && (
             <div className="rounded-md border border-border bg-surface p-4 space-y-3">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 text-xs font-semibold text-ink">
-                  <FlaskConical className="h-4 w-4 text-warning" aria-hidden="true" />
-                  Xem thử Demo theo 3 loại tài khoản
+                  <FlaskConical className="h-4 w-4 text-primary" aria-hidden="true" />
+                  Bản xem thử theo 3 loại tài khoản
                 </div>
-                <span className="font-mono text-[10px] uppercase tracking-wider text-warning">localStorage</span>
+                <span className="font-mono text-[10px] uppercase tracking-wider text-primary">50 SKU mẫu</span>
               </div>
               <p className="text-xs text-ink-muted">
-                Chọn vai trò để trải nghiệm giao diện &amp; phân quyền với 50 SKU nhựa mẫu (có thể chuyển đổi vai trò bất cứ lúc nào bên trong Demo):
+                Dữ liệu mẫu minh họa đầy đủ 50 sản phẩm nhựa, bán hàng POS in hóa đơn 80mm và quản lý kho. Có thể chuyển đổi vai trò bất cứ lúc nào.
               </p>
               <div className="grid gap-2">
                 <Link
@@ -227,6 +228,13 @@ export function LoginPage() {
               </div>
             </div>
           )}
+
+          <div className="flex items-start gap-2.5 border-t border-border pt-5 text-xs text-ink-muted">
+            <Lock className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+            <span>
+              Phân quyền chặt chẽ 3 nhóm tài khoản (<strong className="font-semibold text-ink">Admin · Nhân viên bán hàng · Nhân viên kho</strong>), lưu lịch sử thao tác đầy đủ.
+            </span>
+          </div>
         </div>
       </main>
     </div>
