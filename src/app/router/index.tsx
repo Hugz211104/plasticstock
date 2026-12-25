@@ -10,6 +10,8 @@ import { LoginPage } from '@/features/auth/LoginPage';
 import { ProductsPage } from '@/features/products/ProductsPage';
 import { CategoriesPage } from '@/features/categories/CategoriesPage';
 import { SuppliersPage } from '@/features/suppliers/SuppliersPage';
+import { CustomersPage } from '@/features/customers/CustomersPage';
+import { PosPage } from '@/features/pos/PosPage';
 import { InventoryPage } from '@/features/inventory/InventoryPage';
 import { ReceiptsPage } from '@/features/receipts/ReceiptsPage';
 import { IssuesPage } from '@/features/issues/IssuesPage';
@@ -119,6 +121,22 @@ export function AppRoutes() {
             </Suspense>
           }
         />
+        <Route
+          path="pos"
+          element={
+            <RoleGuard allowed={['ADMIN', 'SALES']}>
+              <PosPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="customers"
+          element={
+            <RoleGuard allowed={['ADMIN', 'SALES']}>
+              <CustomersPage />
+            </RoleGuard>
+          }
+        />
         <Route path="products" element={<ProductsPage />} />
         <Route
           path="categories"
@@ -145,7 +163,14 @@ export function AppRoutes() {
             </RoleGuard>
           }
         />
-        <Route path="issues" element={<IssuesPage />} />
+        <Route
+          path="issues"
+          element={
+            <RoleGuard allowed={['ADMIN', 'WAREHOUSE']}>
+              <IssuesPage />
+            </RoleGuard>
+          }
+        />
         <Route
           path="reports"
           element={

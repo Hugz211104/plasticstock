@@ -1,5 +1,6 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AuthContext, type AuthContextValue } from '@/app/providers/authContext';
@@ -62,13 +63,29 @@ describe('LoginPage', () => {
 });
 
 describe('DashboardPage', () => {
-  it('renders clearly labeled honest empty states without mock statistics', () => {
-    render(<DashboardPage />);
+  it('shows honest error state instead of mock statistics when Supabase is not configured', async () => {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
 
-    expect(screen.getByRole('heading', { name: 'Tổng quan kho hàng' })).toBeInTheDocument();
-    expect(screen.getByText('Chưa có dữ liệu biểu đồ')).toBeInTheDocument();
-    expect(screen.getByText('Chưa có chứng từ nào được ghi nhận')).toBeInTheDocument();
-    expect(screen.getAllByText('—')).toHaveLength(4);
+    renderWithAuth(
+      <QueryClientProvider client={qc}>
+        <DashboardPage />
+      </QueryClientProvider>,
+      {
+        status: 'authenticated',
+        profile: {
+          id: 'u-1',
+          full_name: 'Chủ cửa hàng',
+          role: 'ADMIN',
+          is_active: true,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        },
+      },
+    );
+
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
   });
 });
 

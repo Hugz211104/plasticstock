@@ -49,6 +49,9 @@ const DOMAIN_ERROR_MESSAGES: Record<string, string> = {
   BASE_UNIT_LOCKED: 'Không thể đổi đơn vị cơ bản sau khi mã hàng đã có lịch sử sổ kho.',
   DOCUMENT_IMMUTABLE: 'Chứng từ đã ghi sổ hoặc đã khóa nên không thể chỉnh sửa trực tiếp.',
   DOCUMENT_ITEMS_IMMUTABLE: 'Không thể thay đổi dòng hàng hóa khi chứng từ không còn ở trạng thái nháp.',
+  INVALID_ROLE: 'Vai trò tài khoản không hợp lệ.',
+  INVALID_FULL_NAME: 'Họ tên không được để trống.',
+  USER_NOT_FOUND: 'Không tìm thấy tài khoản nhân sự.',
 };
 
 const RAW_SQL_HINT_PATTERN = /\b(select|insert|update|delete|relation|column|constraint|syntax|table|schema)\b/i;

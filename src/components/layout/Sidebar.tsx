@@ -11,7 +11,7 @@ interface SidebarProps {
   onCloseMobile: () => void;
 }
 
-const SECTION_ORDER: readonly NavItem['section'][] = ['overview', 'catalog', 'warehouse', 'admin'];
+const SECTION_ORDER: readonly NavItem['section'][] = ['overview', 'sales', 'catalog', 'warehouse', 'admin'];
 
 function SidebarContent({
   role,
@@ -30,7 +30,7 @@ function SidebarContent({
         </div>
         <div className="min-w-0">
           <p className="truncate text-sm font-bold tracking-tight text-ink">PlastiStock</p>
-          <p className="truncate font-mono text-[10px] uppercase tracking-wider text-ink-muted">Kho nhựa · v0.1</p>
+          <p className="truncate font-mono text-[10px] uppercase tracking-wider text-ink-muted">Kho nhựa · v1.0</p>
         </div>
       </div>
 

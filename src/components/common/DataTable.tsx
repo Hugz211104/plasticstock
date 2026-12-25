@@ -12,10 +12,14 @@ export interface DataTableColumn<T> {
   hideOnMobileCard?: boolean;
 }
 
+export type Column<T> = DataTableColumn<T>;
+
 export interface DataTableProps<T> {
   columns: ReadonlyArray<DataTableColumn<T>>;
-  data: ReadonlyArray<T>;
-  getRowKey: (row: T) => string;
+  data?: ReadonlyArray<T>;
+  rows?: ReadonlyArray<T>;
+  getRowKey?: (row: T) => string;
+  rowKey?: (row: T) => string;
   isLoading?: boolean;
   errorMessage?: string | null;
   onRetry?: () => void;
@@ -28,7 +32,9 @@ export interface DataTableProps<T> {
 export function DataTable<T>({
   columns,
   data,
+  rows,
   getRowKey,
+  rowKey,
   isLoading = false,
   errorMessage = null,
   onRetry,
@@ -37,6 +43,8 @@ export function DataTable<T>({
   emptyAction,
   caption,
 }: DataTableProps<T>) {
+  const items = data ?? rows ?? [];
+  const resolveKey = getRowKey ?? rowKey ?? ((_row: T, index: number) => String(index));
   if (isLoading) {
     return (
       <div className="overflow-hidden rounded-lg border border-border bg-surface">
@@ -49,7 +57,7 @@ export function DataTable<T>({
     return <ErrorState message={errorMessage} onRetry={onRetry} />;
   }
 
-  if (data.length === 0) {
+  if (items.length === 0) {
     return (
       <EmptyState
         title={emptyTitle}
@@ -83,8 +91,8 @@ export function DataTable<T>({
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
-            {data.map((row) => (
-              <tr key={getRowKey(row)} className="hover:bg-canvas transition-colors duration-100">
+            {items.map((row, idx) => (
+              <tr key={resolveKey(row, idx)} className="hover:bg-canvas transition-colors duration-100">
                 {columns.map((col) => (
                   <td
                     key={col.key}
@@ -105,8 +113,8 @@ export function DataTable<T>({
 
       {/* Mobile stacked ledger cards */}
       <div className="divide-y divide-border md:hidden">
-        {data.map((row) => (
-          <div key={getRowKey(row)} className="space-y-2 p-4">
+        {items.map((row, idx) => (
+          <div key={resolveKey(row, idx)} className="space-y-2 p-4">
             {columns
               .filter((col) => !col.hideOnMobileCard)
               .map((col) => (

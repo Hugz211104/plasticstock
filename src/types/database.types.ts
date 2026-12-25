@@ -361,6 +361,8 @@ export interface Database {
           sku_id: string;
           unit_id: string;
           entered_quantity: string;
+          unit_price_snapshot?: number | null;
+          unit_cost_snapshot?: string | null;
           discount_type?: DiscountType;
           discount_value?: string;
           note?: string | null;
@@ -369,6 +371,8 @@ export interface Database {
           sku_id?: string;
           unit_id?: string;
           entered_quantity?: string;
+          unit_price_snapshot?: number | null;
+          unit_cost_snapshot?: string | null;
           discount_type?: DiscountType;
           discount_value?: string;
           note?: string | null;
@@ -467,6 +471,34 @@ export interface Database {
           p_payment_id: string;
           p_idempotency_key: string;
           p_reason: string;
+        };
+        Returns: Json;
+      };
+      cancel_draft_document: {
+        Args: {
+          p_document_id: string;
+          p_reason: string;
+        };
+        Returns: Json;
+      };
+      reconcile_inventory: {
+        Args: Record<string, never>;
+        Returns: {
+          sku_id: string;
+          balance_qty: string;
+          ledger_qty: string;
+          qty_discrepancy: string;
+          balance_value: number;
+          ledger_value: number;
+          value_discrepancy: number;
+        }[];
+      };
+      admin_update_user_profile: {
+        Args: {
+          p_user_id: string;
+          p_full_name: string;
+          p_role: UserRoleType;
+          p_is_active: boolean;
         };
         Returns: Json;
       };

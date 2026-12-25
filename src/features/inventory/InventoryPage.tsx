@@ -1,26 +1,568 @@
-import { ModulePlaceholder } from '@/components/common/ModulePlaceholder';
+import { useMemo, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { z } from 'zod';
+import { CheckCircle2, ClipboardCheck, Scale, Search } from 'lucide-react';
+import { createAndPostStockDocument, queryKeys, requireSupabase } from '@/lib/api';
+import { mapAppError } from '@/lib/errors';
+import { useAuth } from '@/hooks/useAuth';
+import { useToast } from '@/hooks/useToast';
+import { Card } from '@/components/ui/Card';
+import { Button } from '@/components/ui/Button';
+import { Input } from '@/components/ui/Input';
+import { Select } from '@/components/ui/Select';
+import { Badge } from '@/components/ui/Badge';
+import { Modal } from '@/components/ui/Modal';
+import { DataTable, type Column } from '@/components/common/DataTable';
+import { LoadingState } from '@/components/common/LoadingState';
+import { ErrorState } from '@/components/common/ErrorState';
+import { formatDateTime, formatQty, formatVnd } from '@/utils/format';
 
-const COLUMNS = [
-  { key: 'sku_code', header: 'Mã hàng (SKU)', render: () => null },
-  { key: 'name', header: 'Tên hàng hóa', render: () => null },
-  { key: 'warehouse', header: 'Kho hàng', render: () => null },
-  { key: 'quantity', header: 'Tồn hiện tại', align: 'right' as const, render: () => null },
-  { key: 'status', header: 'Tình trạng', render: () => null },
-];
+interface InventoryRow {
+  sku_id: string;
+  sku_code: string;
+  name: string;
+  base_unit_id: string;
+  base_unit_name: string;
+  min_stock_level: number;
+  quantity_on_hand: number;
+  average_unit_cost: number;
+  inventory_value: number;
+  updated_at: string | null;
+}
+
+interface LedgerRow {
+  id: number;
+  sku_code: string;
+  sku_name: string;
+  movement_type: string;
+  entered_quantity: number;
+  unit_name: string;
+  quantity_delta: number;
+  balance_after: number;
+  unit_cost_snapshot: number;
+  value_delta: number;
+  created_at: string;
+}
+
+const MOVEMENT_LABELS: Record<string, { label: string; tone: 'success' | 'danger' | 'warning' | 'info' | 'neutral' }> = {
+  receive: { label: 'Nhập kho', tone: 'success' },
+  sale: { label: 'Bán hàng', tone: 'info' },
+  issue: { label: 'Xuất kho', tone: 'warning' },
+  adjust: { label: 'Điều chỉnh', tone: 'neutral' },
+  reversal: { label: 'Đảo phiếu', tone: 'danger' },
+};
+
+const adjustSchema = z.object({
+  sku_id: z.string().min(1, 'Vui lòng chọn mã hàng'),
+  delta: z.coerce.number().refine((v) => v !== 0, 'Số lượng điều chỉnh phải khác 0'),
+  reason: z.string().trim().min(3, 'Vui lòng nhập lý do điều chỉnh (tối thiểu 3 ký tự)'),
+  unit_cost: z.coerce.number().min(0).optional(),
+});
 
 export function InventoryPage() {
+  const { user, profile } = useAuth();
+  const canManageWarehouse = profile?.role === 'ADMIN' || profile?.role === 'WAREHOUSE';
+  const queryClient = useQueryClient();
+  const toast = useToast();
+
+  const [tab, setTab] = useState<'balances' | 'ledger'>('balances');
+  const [search, setSearch] = useState('');
+  const [onlyLowStock, setOnlyLowStock] = useState(false);
+  const [adjustOpen, setAdjustOpen] = useState(false);
+
+  // Adjust form state
+  const [adjSkuId, setAdjSkuId] = useState('');
+  const [adjDelta, setAdjDelta] = useState('');
+  const [adjCost, setAdjCost] = useState('');
+  const [adjReason, setAdjReason] = useState('');
+  const [adjError, setAdjError] = useState<string | null>(null);
+
+  const balancesQuery = useQuery({
+    queryKey: queryKeys.inventoryBalances,
+    queryFn: async () => {
+      const supabase = requireSupabase();
+      const [skusRes, unitsRes, balRes] = await Promise.all([
+        supabase.from('product_skus').select('*').eq('is_active', true).order('sku_code', { ascending: true }),
+        supabase.from('units').select('id, name'),
+        supabase.from('inventory_balances').select('*'),
+      ]);
+      if (skusRes.error) throw skusRes.error;
+      if (unitsRes.error) throw unitsRes.error;
+      if (balRes.error) throw balRes.error;
+
+      const unitMap = new Map(unitsRes.data.map((u) => [u.id, u.name]));
+      const balMap = new Map(balRes.data.map((b) => [b.sku_id, b]));
+
+      return skusRes.data.map<InventoryRow>((sku) => {
+        const bal = balMap.get(sku.id);
+        return {
+          sku_id: sku.id,
+          sku_code: sku.sku_code,
+          name: sku.name,
+          base_unit_id: sku.base_unit_id,
+          base_unit_name: unitMap.get(sku.base_unit_id) ?? '—',
+          min_stock_level: Number(sku.min_stock_level),
+          quantity_on_hand: bal ? Number(bal.quantity_on_hand) : 0,
+          average_unit_cost: bal ? Number(bal.average_unit_cost) : 0,
+          inventory_value: bal ? bal.inventory_value : 0,
+          updated_at: bal?.updated_at ?? null,
+        };
+      });
+    },
+  });
+
+  const ledgerQuery = useQuery({
+    queryKey: queryKeys.inventoryLedger,
+    enabled: canManageWarehouse && tab === 'ledger',
+    queryFn: async () => {
+      const supabase = requireSupabase();
+      const [ledRes, skusRes, unitsRes] = await Promise.all([
+        supabase.from('inventory_ledger').select('*').order('id', { ascending: false }).limit(200),
+        supabase.from('product_skus').select('id, sku_code, name'),
+        supabase.from('units').select('id, name'),
+      ]);
+      if (ledRes.error) throw ledRes.error;
+      if (skusRes.error) throw skusRes.error;
+      if (unitsRes.error) throw unitsRes.error;
+
+      const skuMap = new Map(skusRes.data.map((s) => [s.id, s]));
+      const unitMap = new Map(unitsRes.data.map((u) => [u.id, u.name]));
+
+      return ledRes.data.map<LedgerRow>((row) => {
+        const sku = skuMap.get(row.sku_id);
+        return {
+          id: row.id,
+          sku_code: sku?.sku_code ?? '—',
+          sku_name: sku?.name ?? '—',
+          movement_type: row.movement_type,
+          entered_quantity: Number(row.entered_quantity),
+          unit_name: unitMap.get(row.entered_unit_id) ?? '—',
+          quantity_delta: Number(row.quantity_delta),
+          balance_after: Number(row.balance_after),
+          unit_cost_snapshot: Number(row.unit_cost_snapshot),
+          value_delta: row.value_delta,
+          created_at: row.created_at,
+        };
+      });
+    },
+  });
+
+  const adjustMutation = useMutation({
+    mutationFn: async () => {
+      if (!user) throw new Error('Phiên đăng nhập không hợp lệ.');
+      const parsed = adjustSchema.safeParse({
+        sku_id: adjSkuId,
+        delta: adjDelta,
+        reason: adjReason,
+        unit_cost: adjCost ? Number(adjCost) : undefined,
+      });
+      if (!parsed.success) {
+        throw new Error(parsed.error.issues[0]?.message ?? 'Thông tin điều chỉnh không hợp lệ.');
+      }
+      const sku = balancesQuery.data?.find((s) => s.sku_id === parsed.data.sku_id);
+      if (!sku) throw new Error('Không tìm thấy mã hàng.');
+
+      await createAndPostStockDocument({
+        doc_type: 'adjust',
+        reason: parsed.data.reason,
+        created_by: user.id,
+        lines: [
+          {
+            sku_id: sku.sku_id,
+            unit_id: sku.base_unit_id,
+            entered_quantity: parsed.data.delta,
+            unit_cost_snapshot: parsed.data.unit_cost ?? null,
+          },
+        ],
+      });
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.inventoryBalances });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.inventoryLedger });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.dashboard });
+      toast.success('Đã ghi sổ phiếu điều chỉnh tồn kho.');
+      setAdjustOpen(false);
+    },
+    onError: (err) => {
+      const msg = err instanceof Error && !('code' in err) ? err.message : mapAppError(err).userMessage;
+      setAdjError(msg);
+      toast.error(msg);
+    },
+  });
+
+  const reconcileMutation = useMutation({
+    mutationFn: async () => {
+      const supabase = requireSupabase();
+      const { data, error } = await supabase.rpc('reconcile_inventory');
+      if (error) throw error;
+      return data;
+    },
+    onSuccess: (rows) => {
+      if (!rows || rows.length === 0) {
+        toast.success('Đối soát hoàn tất: Tồn kho và Sổ kho khớp 100%, không có sai lệch.');
+      } else {
+        toast.error(`Phát hiện ${rows.length} mã hàng lệch giữa Tồn kho và Sổ kho. Cần kiểm tra ngay.`);
+      }
+    },
+    onError: (err) => toast.error(mapAppError(err).userMessage),
+  });
+
+  const filteredBalances = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = balancesQuery.data ?? [];
+    return list.filter((row) => {
+      if (onlyLowStock && row.quantity_on_hand > row.min_stock_level) return false;
+      if (!q) return true;
+      return row.sku_code.toLowerCase().includes(q) || row.name.toLowerCase().includes(q);
+    });
+  }, [balancesQuery.data, search, onlyLowStock]);
+
+  const totalInventoryValue = useMemo(
+    () => (balancesQuery.data ?? []).reduce((sum, r) => sum + r.inventory_value, 0),
+    [balancesQuery.data],
+  );
+
+  const lowStockCount = useMemo(
+    () => (balancesQuery.data ?? []).filter((r) => r.quantity_on_hand <= r.min_stock_level).length,
+    [balancesQuery.data],
+  );
+
+  const selectedAdjSku = balancesQuery.data?.find((s) => s.sku_id === adjSkuId);
+
+  const balanceColumns: Column<InventoryRow>[] = [
+    {
+      key: 'sku',
+      header: 'Mã SKU',
+      render: (r) => <span className="font-mono text-xs font-semibold text-ink">{r.sku_code}</span>,
+    },
+    {
+      key: 'name',
+      header: 'Tên hàng hóa',
+      render: (r) => (
+        <div>
+          <p className="font-medium text-ink">{r.name}</p>
+          <p className="text-xs text-ink-muted">ĐV cơ bản: {r.base_unit_name}</p>
+        </div>
+      ),
+    },
+    {
+      key: 'qty',
+      header: 'Tồn hiện tại',
+      align: 'right',
+      render: (r) => (
+        <span className="font-mono text-xs font-semibold text-ink">
+          {formatQty(r.quantity_on_hand)} {r.base_unit_name}
+        </span>
+      ),
+    },
+    {
+      key: 'min',
+      header: 'Mức cảnh báo',
+      align: 'right',
+      render: (r) => (
+        <span className="font-mono text-xs text-ink-muted">
+          {formatQty(r.min_stock_level)}
+        </span>
+      ),
+    },
+    ...(canManageWarehouse
+      ? ([
+          {
+            key: 'wac',
+            header: 'Giá vốn BQ (WAC)',
+            align: 'right',
+            render: (r: InventoryRow) => (
+              <span className="font-mono text-xs text-ink">{formatVnd(Math.round(r.average_unit_cost))}</span>
+            ),
+          },
+          {
+            key: 'value',
+            header: 'Giá trị tồn',
+            align: 'right',
+            render: (r: InventoryRow) => (
+              <span className="font-mono text-xs font-semibold text-ink">{formatVnd(r.inventory_value)}</span>
+            ),
+          },
+        ] as Column<InventoryRow>[])
+      : []),
+    {
+      key: 'status',
+      header: 'Trạng thái',
+      render: (r) =>
+        r.quantity_on_hand <= 0 ? (
+          <Badge tone="danger">Hết hàng</Badge>
+        ) : r.quantity_on_hand <= r.min_stock_level ? (
+          <Badge tone="warning">Sắp hết</Badge>
+        ) : (
+          <Badge tone="success">Đủ hàng</Badge>
+        ),
+    },
+  ];
+
+  const ledgerColumns: Column<LedgerRow>[] = [
+    {
+      key: 'time',
+      header: 'Thời gian',
+      render: (r) => <span className="font-mono text-xs text-ink-muted">{formatDateTime(r.created_at)}</span>,
+    },
+    {
+      key: 'type',
+      header: 'Nghiệp vụ',
+      render: (r) => {
+        const meta = MOVEMENT_LABELS[r.movement_type] ?? { label: r.movement_type, tone: 'neutral' as const };
+        return <Badge tone={meta.tone}>{meta.label}</Badge>;
+      },
+    },
+    {
+      key: 'sku',
+      header: 'Mã hàng',
+      render: (r) => (
+        <div>
+          <p className="font-mono text-xs font-semibold text-ink">{r.sku_code}</p>
+          <p className="text-xs text-ink-muted">{r.sku_name}</p>
+        </div>
+      ),
+    },
+    {
+      key: 'delta',
+      header: 'Biến động (ĐV cơ bản)',
+      align: 'right',
+      render: (r) => (
+        <span className={`font-mono text-xs font-semibold ${r.quantity_delta > 0 ? 'text-success' : 'text-danger'}`}>
+          {r.quantity_delta > 0 ? '+' : ''}
+          {formatQty(r.quantity_delta)}
+        </span>
+      ),
+    },
+    {
+      key: 'after',
+      header: 'Tồn sau GD',
+      align: 'right',
+      render: (r) => <span className="font-mono text-xs text-ink">{formatQty(r.balance_after)}</span>,
+    },
+    {
+      key: 'val',
+      header: 'Biến động giá trị',
+      align: 'right',
+      render: (r) => (
+        <span className="font-mono text-xs text-ink-muted">
+          {r.value_delta > 0 ? '+' : ''}
+          {formatVnd(r.value_delta)}
+        </span>
+      ),
+    },
+  ];
+
   return (
-    <ModulePlaceholder
-      title="Tồn kho & Sổ kho"
-      description="Theo dõi số lượng tồn kho hiện tại (inventory_balances) và lịch sử xuất nhập tồn bất biến (inventory_ledger)."
-      columns={COLUMNS}
-      emptyTitle="Chưa có dữ liệu tồn kho"
-      emptyDescription="Tồn kho thực tế được cập nhật hoàn toàn từ các hàm RPC nguyên tử trong PostgreSQL."
-      plannedNotes={[
-        'Frontend tuyệt đối không ghi trực tiếp vào inventory_balances hoặc inventory_ledger.',
-        'Chống âm kho đồng thời bằng khóa dòng FOR UPDATE theo thứ tự xác định và ràng buộc CHECK >= 0.',
-        'Hỗ trợ đối soát tồn kho so sánh inventory_balances với tổng inventory_ledger.',
-      ]}
-    />
+    <div className="space-y-5">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="font-mono text-[11px] uppercase tracking-widest text-ink-muted">Nghiệp vụ kho</p>
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-ink">Tồn kho & Thẻ kho</h1>
+          <p className="mt-1 text-sm text-ink-muted">
+            Theo dõi tồn kho thực tế theo đơn vị cơ bản, cảnh báo sắp hết và lịch sử sổ kho bất biến.
+          </p>
+        </div>
+        {canManageWarehouse && (
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              isLoading={reconcileMutation.isPending}
+              onClick={() => reconcileMutation.mutate()}
+            >
+              <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+              Đối soát sổ kho
+            </Button>
+            <Button
+              onClick={() => {
+                setAdjSkuId(balancesQuery.data?.[0]?.sku_id ?? '');
+                setAdjDelta('');
+                setAdjCost('');
+                setAdjReason('');
+                setAdjError(null);
+                setAdjustOpen(true);
+              }}
+            >
+              <Scale className="h-4 w-4" aria-hidden="true" />
+              Kiểm kê / Điều chỉnh
+            </Button>
+          </div>
+        )}
+      </div>
+
+      {/* Summary strip */}
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Card padding="sm">
+          <p className="font-mono text-[11px] uppercase tracking-wider text-ink-muted">Tổng mã đang theo dõi</p>
+          <p className="mt-1 font-mono text-2xl font-semibold text-ink">{balancesQuery.data?.length ?? 0}</p>
+        </Card>
+        <Card padding="sm">
+          <p className="font-mono text-[11px] uppercase tracking-wider text-ink-muted">Cảnh báo sắp hết / Hết</p>
+          <p className="mt-1 font-mono text-2xl font-semibold text-warning">{lowStockCount}</p>
+        </Card>
+        {canManageWarehouse && (
+          <Card padding="sm">
+            <p className="font-mono text-[11px] uppercase tracking-wider text-ink-muted">Tổng giá trị tồn kho (WAC)</p>
+            <p className="mt-1 font-mono text-2xl font-semibold text-primary">{formatVnd(totalInventoryValue)}</p>
+          </Card>
+        )}
+      </div>
+
+      {/* Tabs */}
+      {canManageWarehouse && (
+        <div className="flex gap-1 border-b border-border">
+          <button
+            type="button"
+            onClick={() => setTab('balances')}
+            className={`border-b-2 px-4 py-2 text-sm font-medium transition-colors cursor-pointer ${
+              tab === 'balances' ? 'border-primary text-primary' : 'border-transparent text-ink-muted hover:text-ink'
+            }`}
+          >
+            Tồn kho hiện tại
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('ledger')}
+            className={`border-b-2 px-4 py-2 text-sm font-medium transition-colors cursor-pointer ${
+              tab === 'ledger' ? 'border-primary text-primary' : 'border-transparent text-ink-muted hover:text-ink'
+            }`}
+          >
+            Sổ kho chi tiết (200 GD gần nhất)
+          </button>
+        </div>
+      )}
+
+      {tab === 'balances' ? (
+        <Card padding="none">
+          <div className="flex flex-col gap-3 border-b border-border p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="relative max-w-sm flex-1">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-ink-muted" />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Tìm theo mã SKU hoặc tên hàng..."
+                className="h-10 w-full rounded-md border border-border-strong bg-surface pr-3 pl-9 text-sm text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+              />
+            </div>
+            <label className="flex items-center gap-2 text-xs font-medium text-ink cursor-pointer">
+              <input
+                type="checkbox"
+                checked={onlyLowStock}
+                onChange={(e) => setOnlyLowStock(e.target.checked)}
+                className="h-4 w-4 rounded border-border-strong"
+              />
+              Chỉ hiện hàng sắp hết / hết hàng
+            </label>
+          </div>
+          <div className="p-4">
+            {balancesQuery.isLoading ? (
+              <LoadingState label="Đang tải tồn kho..." />
+            ) : balancesQuery.isError ? (
+              <ErrorState
+                message={mapAppError(balancesQuery.error).userMessage}
+                onRetry={() => void balancesQuery.refetch()}
+              />
+            ) : (
+              <DataTable
+                columns={balanceColumns}
+                rows={filteredBalances}
+                rowKey={(r) => r.sku_id}
+                emptyTitle="Không có dữ liệu tồn kho"
+                emptyDescription="Tạo sản phẩm và lập phiếu nhập kho để bắt đầu theo dõi tồn."
+              />
+            )}
+          </div>
+        </Card>
+      ) : (
+        <Card padding="sm">
+          {ledgerQuery.isLoading ? (
+            <LoadingState label="Đang tải sổ kho..." />
+          ) : ledgerQuery.isError ? (
+            <ErrorState
+              message={mapAppError(ledgerQuery.error).userMessage}
+              onRetry={() => void ledgerQuery.refetch()}
+            />
+          ) : (
+            <DataTable
+              columns={ledgerColumns}
+              rows={ledgerQuery.data ?? []}
+              rowKey={(r) => String(r.id)}
+              emptyTitle="Chưa có biến động kho nào"
+              emptyDescription="Mọi giao dịch nhập, xuất, bán, kiểm kê và đảo phiếu sẽ được ghi bất biến tại đây."
+            />
+          )}
+        </Card>
+      )}
+
+      {/* Adjustment Modal */}
+      <Modal
+        open={adjustOpen}
+        onClose={() => setAdjustOpen(false)}
+        title="Phiếu kiểm kê / Điều chỉnh tồn kho"
+        description="Nhập số dương (+5) để điều chỉnh tăng, số âm (-3) để điều chỉnh giảm theo đơn vị cơ bản."
+      >
+        <form
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setAdjError(null);
+            adjustMutation.mutate();
+          }}
+        >
+          {adjError && (
+            <div role="alert" className="rounded-md border border-danger/30 bg-danger-soft px-3 py-2 text-xs text-danger">
+              {adjError}
+            </div>
+          )}
+          <Select
+            label="Mã hàng (SKU)"
+            required
+            value={adjSkuId}
+            onChange={(e) => setAdjSkuId(e.target.value)}
+            options={(balancesQuery.data ?? []).map((s) => ({
+              value: s.sku_id,
+              label: `${s.sku_code} — ${s.name} (Tồn: ${formatQty(s.quantity_on_hand)} ${s.base_unit_name})`,
+            }))}
+          />
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Input
+              label={`Số lượng chênh lệch (${selectedAdjSku?.base_unit_name ?? 'ĐV cơ bản'})`}
+              type="number"
+              step="any"
+              required
+              placeholder="Ví dụ: 10 hoặc -2"
+              value={adjDelta}
+              onChange={(e) => setAdjDelta(e.target.value)}
+            />
+            <Input
+              label="Đơn giá vốn (VND)"
+              type="number"
+              min={0}
+              placeholder="Bắt buộc nếu tăng khi tồn = 0"
+              hint="Bỏ trống để giữ nguyên giá vốn bình quân hiện tại."
+              value={adjCost}
+              onChange={(e) => setAdjCost(e.target.value)}
+            />
+          </div>
+          <Input
+            label="Lý do điều chỉnh"
+            required
+            placeholder="Kiểm kê cuối tháng, vỡ hỏng khi vận chuyển..."
+            value={adjReason}
+            onChange={(e) => setAdjReason(e.target.value)}
+          />
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="outline" onClick={() => setAdjustOpen(false)}>
+              Hủy
+            </Button>
+            <Button type="submit" isLoading={adjustMutation.isPending}>
+              <ClipboardCheck className="h-4 w-4" aria-hidden="true" />
+              Ghi sổ điều chỉnh
+            </Button>
+          </div>
+        </form>
+      </Modal>
+    </div>
   );
 }

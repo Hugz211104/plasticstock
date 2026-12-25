@@ -1,10 +1,20 @@
 import type { HTMLAttributes, ReactNode } from 'react';
 import { cn } from '@/utils/cn';
 
-export function Card({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
+export interface CardProps extends HTMLAttributes<HTMLDivElement> {
+  padding?: 'none' | 'sm' | 'md';
+}
+
+const paddingClasses: Record<NonNullable<CardProps['padding']>, string> = {
+  none: '',
+  sm: 'p-4',
+  md: 'p-5',
+};
+
+export function Card({ className, padding = 'none', ...props }: CardProps) {
   return (
     <div
-      className={cn('rounded-lg border border-border bg-surface', className)}
+      className={cn('rounded-lg border border-border bg-surface', paddingClasses[padding], className)}
       {...props}
     />
   );
