@@ -47,4 +47,6 @@ export const envResult: EnvValidationResult = validateEnv(
  * Remove VITE_ENABLE_DEMO before real production launch.
  */
 export const isDemoEnabled: boolean =
-  import.meta.env.DEV || import.meta.env.VITE_ENABLE_DEMO === 'true';
+  import.meta.env.VITE_ENABLE_DEMO === 'false'
+    ? false
+    : import.meta.env.DEV || import.meta.env.VITE_ENABLE_DEMO === 'true';
