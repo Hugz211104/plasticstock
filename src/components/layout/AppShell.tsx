@@ -23,6 +23,13 @@ export function AppShell() {
       />
 
       <div className="flex min-h-screen flex-col lg:pl-64 print:pl-0">
+        <div
+          role="status"
+          className="border-b border-warning/30 bg-warning-soft px-4 py-2 text-center text-xs font-medium text-warning print:hidden"
+        >
+          Web đang trong trạng thái demo — mọi dữ liệu sẽ được đặt lại sau khi chính thức hoạt động.
+        </div>
+
         <Header
           title={currentNav?.label ?? 'PlastiStock'}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
