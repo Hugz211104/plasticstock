@@ -30,6 +30,8 @@ export function UsersPage() {
   const [tab, setTab] = useState<'users' | 'audit' | 'store'>('users');
   const [editing, setEditing] = useState<ProfileRow | null>(null);
   const [fullName, setFullName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [cccd, setCccd] = useState('');
   const [role, setRole] = useState<UserRole>('SALES');
   const [isActive, setIsActive] = useState(true);
 
@@ -124,6 +126,8 @@ export function UsersPage() {
         p_full_name: fullName.trim(),
         p_role: role,
         p_is_active: isActive,
+        p_phone: phone.trim() || null,
+        p_cccd: cccd.trim() || null,
       });
       if (error) throw error;
     },
@@ -146,6 +150,16 @@ export function UsersPage() {
             {r.full_name} {r.id === user?.id && <span className="text-xs text-primary">(Bạn)</span>}
           </p>
           <p className="font-mono text-[11px] text-ink-muted">{r.id}</p>
+        </div>
+      ),
+    },
+    {
+      key: 'contact',
+      header: 'SĐT / CCCD',
+      render: (r) => (
+        <div className="font-mono text-xs">
+          <p className="text-ink">{r.phone ?? '—'}</p>
+          <p className="text-[11px] text-ink-muted">{r.cccd ? `CCCD: ${r.cccd}` : 'Chưa nhập CCCD'}</p>
         </div>
       ),
     },
@@ -183,6 +197,8 @@ export function UsersPage() {
           onClick={() => {
             setEditing(r);
             setFullName(r.full_name);
+            setPhone(r.phone ?? '');
+            setCccd(r.cccd ?? '');
             setRole(r.role);
             setIsActive(r.is_active);
           }}
@@ -401,6 +417,24 @@ export function UsersPage() {
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
             />
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Input
+                label="Số điện thoại"
+                type="tel"
+                inputMode="numeric"
+                placeholder="0934783971"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value.replace(/[^0-9\s.-]/g, ''))}
+              />
+              <Input
+                label="Số CCCD (12 chữ số)"
+                inputMode="numeric"
+                maxLength={12}
+                placeholder="056098001234"
+                value={cccd}
+                onChange={(e) => setCccd(e.target.value.replace(/[^0-9]/g, '').slice(0, 12))}
+              />
+            </div>
             <Select
               label="Vai trò phân quyền"
               value={role}

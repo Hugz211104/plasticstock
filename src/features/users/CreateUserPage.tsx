@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { ArrowLeft, CheckCircle2, Copy, Eye, EyeOff, RefreshCw, ShieldCheck, UserPlus } from 'lucide-react';
 import { queryKeys, requireSupabase } from '@/lib/api';
@@ -14,17 +14,35 @@ import { Badge } from '@/components/ui/Badge';
 
 const createStaffSchema = z.object({
   full_name: z.string().trim().min(2, 'Họ tên nhân viên cần ít nhất 2 ký tự.').max(100, 'Họ tên tối đa 100 ký tự.'),
+  phone: z
+    .string()
+    .trim()
+    .transform((v) => v.replace(/[^0-9]/g, ''))
+    .refine((v) => /^[0-9]{9,11}$/.test(v), 'Số điện thoại phải gồm 9 đến 11 chữ số.'),
+  cccd: z
+    .string()
+    .trim()
+    .transform((v) => v.replace(/[^0-9]/g, ''))
+    .refine((v) => /^[0-9]{12}$/.test(v), 'Số CCCD phải gồm đúng 12 chữ số.'),
   email: z.email({ error: 'Vui lòng nhập địa chỉ email hợp lệ.' }),
   password: z.string().min(6, 'Mật khẩu khởi tạo tối thiểu 6 ký tự.').max(72, 'Mật khẩu tối đa 72 ký tự.'),
   role: z.enum(['ADMIN', 'SALES', 'WAREHOUSE']),
+  captcha_code: z.string().trim().min(6, 'Vui lòng nhập đủ 6 ký tự mã xác nhận CAPTCHA.'),
 });
 
 interface CreatedStaffResult {
   id: string;
   email: string;
   full_name: string;
+  phone: string;
+  cccd: string;
   role: UserRole;
   password: string;
+}
+
+interface CaptchaState {
+  svgDataUrl: string;
+  token: string;
 }
 
 function generateStrongPassword(): string {
@@ -43,20 +61,58 @@ export function CreateUserPage() {
   const toast = useToast();
 
   const [fullName, setFullName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [cccd, setCccd] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [role, setRole] = useState<UserRole>('SALES');
+  const [captchaCode, setCaptchaCode] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [createdStaff, setCreatedStaff] = useState<CreatedStaffResult | null>(null);
 
+  const captchaQuery = useQuery<CaptchaState>({
+    queryKey: ['admin-create-user-captcha'],
+    refetchOnWindowFocus: false,
+    retry: false,
+    queryFn: async () => {
+      const supabase = requireSupabase();
+      const { data, error } = await supabase.functions.invoke('admin-create-user', {
+        body: { action: 'captcha' },
+      });
+      if (error || !data || typeof data !== 'object' || !('svg' in data) || !('token' in data)) {
+        throw new Error('Không thể tải mã CAPTCHA.');
+      }
+      const { svg, token } = data as { svg: string; token: string };
+      return {
+        svgDataUrl: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
+        token,
+      };
+    },
+  });
+
+  const captcha = captchaQuery.data ?? null;
+  const captchaLoading = captchaQuery.isFetching;
+
+  const refreshCaptcha = () => {
+    setCaptchaCode('');
+    void captchaQuery.refetch();
+  };
+
   const createMutation = useMutation({
     mutationFn: async () => {
+      if (!captcha?.token) {
+        throw new Error('Mã CAPTCHA chưa sẵn sàng. Vui lòng bấm tải lại mã.');
+      }
+
       const parsed = createStaffSchema.safeParse({
         full_name: fullName,
+        phone,
+        cccd,
         email: email.trim().toLowerCase(),
         password,
         role,
+        captcha_code: captchaCode,
       });
       if (!parsed.success) {
         throw new Error(parsed.error.issues[0]?.message ?? 'Thông tin tài khoản không hợp lệ.');
@@ -64,11 +120,13 @@ export function CreateUserPage() {
 
       const supabase = requireSupabase();
       const { data, error } = await supabase.functions.invoke('admin-create-user', {
-        body: parsed.data,
+        body: {
+          ...parsed.data,
+          captcha_token: captcha.token,
+        },
       });
 
       if (error) {
-        // Extract JSON error message returned by Edge Function when available
         let message = 'Không thể tạo tài khoản nhân viên. Vui lòng thử lại.';
         if ('context' in error && error.context instanceof Response) {
           const payload = (await error.context.json().catch(() => null)) as { error?: string } | null;
@@ -77,7 +135,16 @@ export function CreateUserPage() {
         throw new Error(message);
       }
 
-      const payload = data as { id?: string; email?: string; full_name?: string; role?: UserRole; error?: string } | null;
+      const payload = data as {
+        id?: string;
+        email?: string;
+        full_name?: string;
+        phone?: string;
+        cccd?: string;
+        role?: UserRole;
+        error?: string;
+      } | null;
+
       if (!payload || payload.error || !payload.id) {
         throw new Error(payload?.error ?? 'Phản hồi tạo tài khoản không hợp lệ.');
       }
@@ -86,6 +153,8 @@ export function CreateUserPage() {
         id: payload.id,
         email: payload.email ?? parsed.data.email,
         full_name: payload.full_name ?? parsed.data.full_name,
+        phone: payload.phone ?? parsed.data.phone,
+        cccd: payload.cccd ?? parsed.data.cccd,
         role: payload.role ?? parsed.data.role,
         password: parsed.data.password,
       } satisfies CreatedStaffResult;
@@ -95,15 +164,19 @@ export function CreateUserPage() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.auditLogs });
       setCreatedStaff(result);
       setFullName('');
+      setPhone('');
+      setCccd('');
       setEmail('');
       setPassword('');
       setRole('SALES');
+      refreshCaptcha();
       toast.success(`Đã tạo tài khoản cho ${result.full_name}.`);
     },
     onError: (err) => {
       const msg = err instanceof Error ? err.message : 'Không thể tạo tài khoản nhân viên.';
       setFormError(msg);
       toast.error(msg);
+      refreshCaptcha();
     },
   });
 
@@ -113,6 +186,8 @@ export function CreateUserPage() {
       'Thông tin đăng nhập hệ thống SONG NGUYÊN:',
       `- Đường dẫn: ${window.location.origin}/login`,
       `- Họ tên: ${createdStaff.full_name}`,
+      `- SĐT: ${createdStaff.phone}`,
+      `- CCCD: ${createdStaff.cccd}`,
       `- Vai trò: ${ROLE_LABELS[createdStaff.role]}`,
       `- Email: ${createdStaff.email}`,
       `- Mật khẩu khởi tạo: ${createdStaff.password}`,
@@ -137,7 +212,7 @@ export function CreateUserPage() {
             Tạo tài khoản nhân viên mới
           </h1>
           <p className="mt-1 text-sm text-ink-muted">
-            Cấp tài khoản nội bộ trực tiếp cho nhân sự Song Nguyên — tự động kích hoạt ngay, không gửi email rác.
+            Cấp tài khoản nội bộ trực tiếp cho nhân sự Song Nguyên — lưu đầy đủ SĐT, CCCD và xác thực CAPTCHA phía máy chủ.
           </p>
         </div>
       </div>
@@ -154,6 +229,9 @@ export function CreateUserPage() {
                 <p>
                   Họ tên: <strong>{createdStaff.full_name}</strong> ·{' '}
                   <Badge tone="primary">{ROLE_LABELS[createdStaff.role]}</Badge>
+                </p>
+                <p className="font-mono">
+                  SĐT: {createdStaff.phone} · CCCD: {createdStaff.cccd}
                 </p>
                 <p className="font-mono">Email: {createdStaff.email}</p>
                 <p className="font-mono">Mật khẩu khởi tạo: {createdStaff.password}</p>
@@ -197,6 +275,27 @@ export function CreateUserPage() {
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
             />
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Input
+                label="Số điện thoại"
+                type="tel"
+                inputMode="numeric"
+                required
+                placeholder="0934783971"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value.replace(/[^0-9\s.-]/g, ''))}
+              />
+              <Input
+                label="Số CCCD (12 chữ số)"
+                inputMode="numeric"
+                maxLength={12}
+                required
+                placeholder="056098001234"
+                value={cccd}
+                onChange={(e) => setCccd(e.target.value.replace(/[^0-9]/g, '').slice(0, 12))}
+              />
+            </div>
 
             <Input
               label="Email đăng nhập"
@@ -256,16 +355,59 @@ export function CreateUserPage() {
               ]}
             />
 
-            <div className="rounded-md border border-border bg-surface-muted p-3 text-xs text-ink-muted">
-              <p className="font-semibold text-ink">{ROLE_LABELS[role]}</p>
-              <p className="mt-1 leading-relaxed">{ROLE_DESCRIPTIONS[role]}</p>
+            {/* Server-signed SVG CAPTCHA */}
+            <div className="space-y-2 rounded-md border border-border bg-surface-muted/70 p-3.5">
+              <label className="block text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                Mã xác nhận (CAPTCHA) <span className="text-danger">*</span>
+              </label>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="flex h-[46px] w-[184px] items-center justify-center overflow-hidden rounded-md border border-border-strong bg-white">
+                  {captcha ? (
+                    <img
+                      src={captcha.svgDataUrl}
+                      alt="Mã xác nhận CAPTCHA"
+                      width={184}
+                      height={46}
+                      className="select-none"
+                    />
+                  ) : (
+                    <span className="text-xs text-ink-muted">
+                      {captchaLoading ? 'Đang tải...' : 'Chưa có mã'}
+                    </span>
+                  )}
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={captchaLoading}
+                  onClick={refreshCaptcha}
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${captchaLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                  Đổi mã
+                </Button>
+                <input
+                  type="text"
+                  required
+                  maxLength={6}
+                  autoComplete="off"
+                  placeholder="Nhập 6 ký tự"
+                  aria-label="Nhập mã xác nhận CAPTCHA"
+                  value={captchaCode}
+                  onChange={(e) => setCaptchaCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6))}
+                  className="h-11 w-36 rounded-md border border-border-strong bg-surface px-3 font-mono text-sm font-semibold tracking-widest text-ink uppercase focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                />
+              </div>
+              <p className="text-[11px] text-ink-muted">
+                Mã xác nhận có hiệu lực 5 phút và được kiểm tra trực tiếp trên máy chủ trước khi tạo tài khoản.
+              </p>
             </div>
 
             <div className="flex justify-end gap-2 pt-2">
               <Link to="/users">
                 <Button variant="outline">Hủy</Button>
               </Link>
-              <Button type="submit" isLoading={createMutation.isPending}>
+              <Button type="submit" isLoading={createMutation.isPending} disabled={!captcha}>
                 <UserPlus className="h-4 w-4" aria-hidden="true" />
                 Tạo tài khoản nhân viên
               </Button>

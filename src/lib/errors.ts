@@ -51,6 +51,8 @@ const DOMAIN_ERROR_MESSAGES: Record<string, string> = {
   DOCUMENT_ITEMS_IMMUTABLE: 'Không thể thay đổi dòng hàng hóa khi chứng từ không còn ở trạng thái nháp.',
   INVALID_ROLE: 'Vai trò tài khoản không hợp lệ.',
   INVALID_FULL_NAME: 'Họ tên không được để trống.',
+  INVALID_PHONE: 'Số điện thoại phải gồm 9 đến 11 chữ số.',
+  INVALID_CCCD: 'Số CCCD phải gồm đúng 12 chữ số.',
   USER_NOT_FOUND: 'Không tìm thấy tài khoản nhân sự.',
 };
 

@@ -29,6 +29,8 @@ export interface Database {
         Row: {
           id: string;
           full_name: string;
+          phone: string | null;
+          cccd: string | null;
           role: UserRoleType;
           is_active: boolean;
           created_at: string;
@@ -37,6 +39,8 @@ export interface Database {
         Insert: {
           id: string;
           full_name: string;
+          phone?: string | null;
+          cccd?: string | null;
           role?: UserRoleType;
           is_active?: boolean;
           created_at?: string;
@@ -44,6 +48,8 @@ export interface Database {
         };
         Update: {
           full_name?: string;
+          phone?: string | null;
+          cccd?: string | null;
           role?: UserRoleType;
           is_active?: boolean;
           updated_at?: string;
@@ -525,6 +531,8 @@ export interface Database {
           p_full_name: string;
           p_role: UserRoleType;
           p_is_active: boolean;
+          p_phone?: string | null;
+          p_cccd?: string | null;
         };
         Returns: Json;
       };

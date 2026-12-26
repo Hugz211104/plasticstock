@@ -3,6 +3,8 @@ export type UserRole = 'ADMIN' | 'SALES' | 'WAREHOUSE';
 export interface UserProfile {
   id: string;
   full_name: string;
+  phone?: string | null;
+  cccd?: string | null;
   role: UserRole;
   is_active: boolean;
   created_at: string;
