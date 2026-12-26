@@ -27,6 +27,8 @@ interface ReceiptDraftLine {
   unit_id: string;
   quantity: string;
   unit_price: string;
+  wholesale_price: string;
+  retail_price: string;
 }
 
 const STATUS_BADGE: Record<string, { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral' }> = {
@@ -89,8 +91,8 @@ export function ReceiptsPage() {
     queryFn: async () => {
       const supabase = requireSupabase();
       const [skusRes, convRes, unitsRes] = await Promise.all([
-        supabase.from('product_skus').select('id, sku_code, name').eq('is_active', true).order('sku_code'),
-        supabase.from('sku_unit_conversions').select('*').eq('is_active', true).eq('is_purchase_unit', true),
+        supabase.from('product_skus').select('id, sku_code, name, base_unit_id').eq('is_active', true).order('sku_code'),
+        supabase.from('sku_unit_conversions').select('*').eq('is_active', true),
         supabase.from('units').select('id, name'),
       ]);
       if (skusRes.error) throw skusRes.error;
@@ -98,16 +100,25 @@ export function ReceiptsPage() {
       if (unitsRes.error) throw unitsRes.error;
 
       const unitMap = new Map(unitsRes.data.map((u) => [u.id, u.name]));
-      return skusRes.data.map((s) => ({
-        ...s,
-        purchaseUnits: convRes.data
-          .filter((c) => c.sku_id === s.id)
-          .map((c) => ({
-            unit_id: c.unit_id,
-            unit_name: unitMap.get(c.unit_id) ?? '—',
-            factor_to_base: Number(c.factor_to_base),
-          })),
-      }));
+      return skusRes.data.map((s) => {
+        const skuConvs = convRes.data.filter((c) => c.sku_id === s.id);
+        const baseConv = skuConvs.find((c) => c.unit_id === s.base_unit_id) ?? null;
+        return {
+          ...s,
+          base_unit_name: unitMap.get(s.base_unit_id) ?? '—',
+          baseConvId: baseConv?.id ?? null,
+          retailPrice: baseConv?.selling_price ?? null,
+          purchaseUnits: skuConvs
+            .filter((c) => c.is_purchase_unit)
+            .map((c) => ({
+              conv_id: c.id,
+              unit_id: c.unit_id,
+              unit_name: unitMap.get(c.unit_id) ?? '—',
+              factor_to_base: Number(c.factor_to_base),
+              selling_price: c.selling_price,
+            })),
+        };
+      });
     },
   });
 
@@ -150,7 +161,7 @@ export function ReceiptsPage() {
         throw new Error('Số tiền trả nhà cung cấp không hợp lệ.');
       }
 
-      return createAndPostStockDocument({
+      const res = await createAndPostStockDocument({
         doc_type: 'receive',
         supplier_id: supplierId || null,
         note,
@@ -158,13 +169,48 @@ export function ReceiptsPage() {
         lines: parsedLines,
         initial_payment: initPay > 0 ? { amount: initPay, method: payMethod } : null,
       });
+
+      // If ADMIN adjusted wholesale (purchase unit) or retail (base unit) selling prices during receipt, sync them
+      if (isAdmin) {
+        const supabase = requireSupabase();
+        const catalog = skuUnitsQuery.data ?? [];
+        for (const line of lines) {
+          const skuObj = catalog.find((s) => s.id === line.sku_id);
+          if (!skuObj) continue;
+          const pUnit = skuObj.purchaseUnits.find((u) => u.unit_id === line.unit_id);
+
+          if (pUnit && line.wholesale_price.trim() !== '') {
+            const newWholesale = Math.round(Number(line.wholesale_price));
+            if (Number.isFinite(newWholesale) && newWholesale >= 0 && newWholesale !== pUnit.selling_price) {
+              await supabase
+                .from('sku_unit_conversions')
+                .update({ selling_price: newWholesale, is_sales_unit: true })
+                .eq('id', pUnit.conv_id);
+            }
+          }
+
+          if (skuObj.baseConvId && line.retail_price.trim() !== '' && line.unit_id !== skuObj.base_unit_id) {
+            const newRetail = Math.round(Number(line.retail_price));
+            if (Number.isFinite(newRetail) && newRetail >= 0 && newRetail !== skuObj.retailPrice) {
+              await supabase
+                .from('sku_unit_conversions')
+                .update({ selling_price: newRetail, is_sales_unit: true })
+                .eq('id', skuObj.baseConvId);
+            }
+          }
+        }
+      }
+
+      return res;
     },
     onSuccess: (res) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.documents('receive') });
       void queryClient.invalidateQueries({ queryKey: queryKeys.inventoryBalances });
       void queryClient.invalidateQueries({ queryKey: queryKeys.inventoryLedger });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.skus });
+      void queryClient.invalidateQueries({ queryKey: ['pos-catalog'] });
       void queryClient.invalidateQueries({ queryKey: queryKeys.dashboard });
-      toast.success(`Đã ghi sổ phiếu nhập ${res.doc_number} và cập nhật tồn kho + giá vốn WAC.`);
+      toast.success(`Đã ghi sổ phiếu nhập ${res.doc_number}, cập nhật tồn kho WAC và bảng giá bán.`);
       setCreateOpen(false);
     },
     onError: (err) => {
@@ -243,7 +289,17 @@ export function ReceiptsPage() {
     setNote('');
     setPaidAmount('0');
     setPayMethod('bank_transfer');
-    setLines([{ key: String(Date.now()), sku_id: '', unit_id: '', quantity: '1', unit_price: '0' }]);
+    setLines([
+      {
+        key: String(Date.now()),
+        sku_id: '',
+        unit_id: '',
+        quantity: '1',
+        unit_price: '0',
+        wholesale_price: '',
+        retail_price: '',
+      },
+    ]);
     setFormError(null);
     setCreateOpen(true);
   };
@@ -251,7 +307,15 @@ export function ReceiptsPage() {
   const addLine = () => {
     setLines((prev) => [
       ...prev,
-      { key: `${Date.now()}-${prev.length}`, sku_id: '', unit_id: '', quantity: '1', unit_price: '0' },
+      {
+        key: `${Date.now()}-${prev.length}`,
+        sku_id: '',
+        unit_id: '',
+        quantity: '1',
+        unit_price: '0',
+        wholesale_price: '',
+        retail_price: '',
+      },
     ]);
   };
 
@@ -425,78 +489,158 @@ export function ReceiptsPage() {
             {lines.map((line) => {
               const skuObj = skus.find((s) => s.id === line.sku_id);
               const unitOptions = skuObj?.purchaseUnits ?? [];
+              const selectedUnit = unitOptions.find((u) => u.unit_id === line.unit_id);
+              const importPrice = Number(line.unit_price) || 0;
+              const factor = selectedUnit?.factor_to_base ?? 1;
+              const unitCostPerBase = factor > 0 ? Math.round(importPrice / factor) : 0;
+              const wholesaleNum = Number(line.wholesale_price) || 0;
+              const retailNum = Number(line.retail_price) || 0;
+
               return (
-                <div key={line.key} className="grid gap-2 rounded-md border border-border bg-surface-muted p-3 sm:grid-cols-12">
-                  <div className="sm:col-span-4">
-                    <select
-                      aria-label="Chọn sản phẩm"
-                      value={line.sku_id}
-                      onChange={(e) => {
-                        const nextSku = skus.find((s) => s.id === e.target.value);
-                        updateLine(line.key, {
-                          sku_id: e.target.value,
-                          unit_id: nextSku?.purchaseUnits[0]?.unit_id ?? '',
-                        });
-                      }}
-                      className="h-10 w-full rounded-md border border-border-strong bg-surface px-2.5 text-xs text-ink"
-                    >
-                      <option value="">-- Chọn SKU --</option>
-                      {skus.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.sku_code} — {s.name}
-                        </option>
-                      ))}
-                    </select>
+                <div key={line.key} className="space-y-2.5 rounded-md border border-border bg-surface-muted p-3">
+                  <div className="grid gap-2 sm:grid-cols-12">
+                    <div className="sm:col-span-4">
+                      <select
+                        aria-label="Chọn sản phẩm"
+                        value={line.sku_id}
+                        onChange={(e) => {
+                          const nextSku = skus.find((s) => s.id === e.target.value);
+                          const firstUnit = nextSku?.purchaseUnits[0];
+                          updateLine(line.key, {
+                            sku_id: e.target.value,
+                            unit_id: firstUnit?.unit_id ?? '',
+                            wholesale_price: firstUnit?.selling_price != null ? String(firstUnit.selling_price) : '',
+                            retail_price: nextSku?.retailPrice != null ? String(nextSku.retailPrice) : '',
+                          });
+                        }}
+                        className="h-10 w-full rounded-md border border-border-strong bg-surface px-2.5 text-xs text-ink"
+                      >
+                        <option value="">-- Chọn SKU --</option>
+                        {skus.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.sku_code} — {s.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="sm:col-span-3">
+                      <select
+                        aria-label="Đơn vị nhập"
+                        value={line.unit_id}
+                        onChange={(e) => {
+                          const nextU = unitOptions.find((u) => u.unit_id === e.target.value);
+                          updateLine(line.key, {
+                            unit_id: e.target.value,
+                            wholesale_price: nextU?.selling_price != null ? String(nextU.selling_price) : '',
+                          });
+                        }}
+                        className="h-10 w-full rounded-md border border-border-strong bg-surface px-2.5 text-xs text-ink"
+                      >
+                        <option value="">-- ĐV nhập --</option>
+                        {unitOptions.map((u) => (
+                          <option key={u.unit_id} value={u.unit_id}>
+                            {u.unit_name} (×{formatQty(u.factor_to_base)})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <input
+                        aria-label="Số lượng"
+                        type="number"
+                        step="any"
+                        min={0.001}
+                        placeholder="SL nhập"
+                        value={line.quantity}
+                        onChange={(e) => updateLine(line.key, { quantity: e.target.value })}
+                        className="h-10 w-full rounded-md border border-border-strong bg-surface px-2.5 font-mono text-xs text-ink"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <input
+                        aria-label="Đơn giá nhập VND"
+                        type="number"
+                        min={0}
+                        placeholder="Giá nhập"
+                        value={line.unit_price}
+                        onChange={(e) => updateLine(line.key, { unit_price: e.target.value })}
+                        className="h-10 w-full rounded-md border border-border-strong bg-surface px-2.5 font-mono text-xs text-ink"
+                      />
+                    </div>
+                    <div className="flex items-center justify-end sm:col-span-1">
+                      <button
+                        type="button"
+                        aria-label="Xóa dòng"
+                        disabled={lines.length <= 1}
+                        onClick={() => setLines((prev) => prev.filter((l) => l.key !== line.key))}
+                        className="rounded p-2 text-ink-muted hover:bg-danger-soft hover:text-danger disabled:opacity-30 cursor-pointer"
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    </div>
                   </div>
-                  <div className="sm:col-span-3">
-                    <select
-                      aria-label="Đơn vị nhập"
-                      value={line.unit_id}
-                      onChange={(e) => updateLine(line.key, { unit_id: e.target.value })}
-                      className="h-10 w-full rounded-md border border-border-strong bg-surface px-2.5 text-xs text-ink"
-                    >
-                      <option value="">-- ĐV nhập --</option>
-                      {unitOptions.map((u) => (
-                        <option key={u.unit_id} value={u.unit_id}>
-                          {u.unit_name} (×{formatQty(u.factor_to_base)})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="sm:col-span-2">
-                    <input
-                      aria-label="Số lượng"
-                      type="number"
-                      step="any"
-                      min={0.001}
-                      placeholder="SL"
-                      value={line.quantity}
-                      onChange={(e) => updateLine(line.key, { quantity: e.target.value })}
-                      className="h-10 w-full rounded-md border border-border-strong bg-surface px-2.5 font-mono text-xs text-ink"
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <input
-                      aria-label="Đơn giá nhập VND"
-                      type="number"
-                      min={0}
-                      placeholder="Đơn giá"
-                      value={line.unit_price}
-                      onChange={(e) => updateLine(line.key, { unit_price: e.target.value })}
-                      className="h-10 w-full rounded-md border border-border-strong bg-surface px-2.5 font-mono text-xs text-ink"
-                    />
-                  </div>
-                  <div className="flex items-center justify-end sm:col-span-1">
-                    <button
-                      type="button"
-                      aria-label="Xóa dòng"
-                      disabled={lines.length <= 1}
-                      onClick={() => setLines((prev) => prev.filter((l) => l.key !== line.key))}
-                      className="rounded p-2 text-ink-muted hover:bg-danger-soft hover:text-danger disabled:opacity-30 cursor-pointer"
-                    >
-                      <Trash2 className="h-4 w-4" aria-hidden="true" />
-                    </button>
-                  </div>
+
+                  {skuObj && selectedUnit && (
+                    <div className="flex flex-col gap-2 rounded border border-border/80 bg-surface px-3 py-2 text-[11px]">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-ink-muted">
+                        <span>
+                          Quy đổi: <strong className="font-mono text-ink">1 {selectedUnit.unit_name} = {formatQty(factor)} {skuObj.base_unit_name}</strong>
+                        </span>
+                        <span>
+                          Giá vốn ước tính:{' '}
+                          <strong className="font-mono text-ink">
+                            {formatVnd(unitCostPerBase)} / {skuObj.base_unit_name}
+                          </strong>
+                        </span>
+                      </div>
+
+                      {isAdmin && (
+                        <div className="grid gap-2 border-t border-border/60 pt-2 sm:grid-cols-2">
+                          <label className="space-y-1">
+                            <span className="block font-medium text-ink">
+                              Giá bán sỉ / {selectedUnit.unit_name} (VND)
+                              {wholesaleNum > 0 && importPrice > 0 && (
+                                <span className={`ml-1.5 font-mono ${wholesaleNum >= importPrice ? 'text-primary' : 'text-danger'}`}>
+                                  ({wholesaleNum >= importPrice ? '+' : ''}
+                                  {formatVnd(wholesaleNum - importPrice)}/{selectedUnit.unit_name})
+                                </span>
+                              )}
+                            </span>
+                            <input
+                              type="number"
+                              min={0}
+                              placeholder="Ví dụ: 270000"
+                              value={line.wholesale_price}
+                              onChange={(e) => updateLine(line.key, { wholesale_price: e.target.value })}
+                              className="h-9 w-full rounded border border-border-strong bg-surface px-2.5 font-mono text-xs text-ink"
+                            />
+                          </label>
+
+                          {line.unit_id !== skuObj.base_unit_id && skuObj.baseConvId && (
+                            <label className="space-y-1">
+                              <span className="block font-medium text-ink">
+                                Giá bán lẻ / {skuObj.base_unit_name} (VND)
+                                {retailNum > 0 && unitCostPerBase > 0 && (
+                                  <span className={`ml-1.5 font-mono ${retailNum >= unitCostPerBase ? 'text-primary' : 'text-danger'}`}>
+                                    ({retailNum >= unitCostPerBase ? '+' : ''}
+                                    {formatVnd(retailNum - unitCostPerBase)}/{skuObj.base_unit_name})
+                                  </span>
+                                )}
+                              </span>
+                              <input
+                                type="number"
+                                min={0}
+                                placeholder="Ví dụ: 3000"
+                                value={line.retail_price}
+                                onChange={(e) => updateLine(line.key, { retail_price: e.target.value })}
+                                className="h-9 w-full rounded border border-border-strong bg-surface px-2.5 font-mono text-xs text-ink"
+                              />
+                            </label>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })}

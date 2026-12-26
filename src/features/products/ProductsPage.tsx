@@ -73,6 +73,10 @@ export function ProductsPage() {
   const [baseUnitId, setBaseUnitId] = useState('');
   const [minStock, setMinStock] = useState('10');
   const [basePrice, setBasePrice] = useState('0');
+  const [enableBulkUnit, setEnableBulkUnit] = useState(true);
+  const [bulkUnitId, setBulkUnitId] = useState('');
+  const [bulkFactor, setBulkFactor] = useState('100');
+  const [bulkPrice, setBulkPrice] = useState('0');
   const [allowFractional, setAllowFractional] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -189,20 +193,42 @@ export function ProductsPage() {
         .single();
       if (skuErr || !sku) throw skuErr ?? new Error('Không thể tạo mã SKU.');
 
-      // Auto-create base unit conversion with independent selling price
+      // Auto-create base unit conversion (retail selling price)
       const { error: convErr } = await supabase.from('sku_unit_conversions').insert({
         sku_id: sku.id,
         unit_id: parsed.data.base_unit_id,
         factor_to_base: '1',
         selling_price: parsed.data.base_selling_price,
-        is_purchase_unit: true,
+        is_purchase_unit: !enableBulkUnit,
         is_sales_unit: true,
       });
       if (convErr) throw convErr;
+
+      // Optional wholesale / carton unit with independent selling price
+      if (enableBulkUnit && bulkUnitId && bulkUnitId !== parsed.data.base_unit_id) {
+        const factorNum = Number(bulkFactor);
+        const bulkPriceNum = Math.round(Number(bulkPrice));
+        if (!Number.isFinite(factorNum) || factorNum <= 0) {
+          throw new Error('Hệ số quy đổi thùng/lô phải lớn hơn 0.');
+        }
+        if (!Number.isFinite(bulkPriceNum) || bulkPriceNum < 0) {
+          throw new Error('Giá bán sỉ thùng/lô không hợp lệ.');
+        }
+        const { error: bulkErr } = await supabase.from('sku_unit_conversions').insert({
+          sku_id: sku.id,
+          unit_id: bulkUnitId,
+          factor_to_base: String(factorNum),
+          selling_price: bulkPriceNum,
+          is_purchase_unit: true,
+          is_sales_unit: true,
+        });
+        if (bulkErr) throw bulkErr;
+      }
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.skus });
-      toast.success('Đã thêm sản phẩm và đơn vị cơ bản.');
+      void queryClient.invalidateQueries({ queryKey: ['pos-catalog'] });
+      toast.success('Đã thêm sản phẩm kèm giá bán lẻ & giá bán sỉ.');
       setCreateOpen(false);
     },
     onError: (err) => {
@@ -280,12 +306,17 @@ export function ProductsPage() {
 
   const openCreateModal = () => {
     const defaultUnit = catalogQuery.data?.units.find((u) => u.code === 'CAI') ?? catalogQuery.data?.units[0];
+    const defaultBulk = catalogQuery.data?.units.find((u) => u.code === 'THUNG') ?? '';
     setSkuCode('');
     setProductName('');
     setCategoryId('');
     setBaseUnitId(defaultUnit?.id ?? '');
     setMinStock('10');
-    setBasePrice('0');
+    setBasePrice('3000');
+    setEnableBulkUnit(Boolean(defaultBulk));
+    setBulkUnitId(typeof defaultBulk === 'string' ? defaultBulk : defaultBulk.id);
+    setBulkFactor('100');
+    setBulkPrice('270000');
     setAllowFractional(false);
     setFormError(null);
     setCreateOpen(true);
@@ -503,6 +534,47 @@ export function ProductsPage() {
               onChange={(e) => setMinStock(e.target.value)}
             />
           </div>
+          <div className="space-y-3 rounded-md border border-border bg-surface-muted/70 p-3.5">
+            <label className="flex items-center gap-2 text-xs font-semibold text-ink cursor-pointer">
+              <input
+                type="checkbox"
+                checked={enableBulkUnit}
+                onChange={(e) => setEnableBulkUnit(e.target.checked)}
+                className="h-4 w-4 rounded border-border-strong"
+              />
+              Cấu hình đơn vị Nhập hàng &amp; Bán sỉ (Thùng / Lô giá khác bán lẻ)
+            </label>
+            {enableBulkUnit && (
+              <div className="grid gap-3 sm:grid-cols-3">
+                <Select
+                  label="Đơn vị sỉ / nhập"
+                  value={bulkUnitId}
+                  onChange={(e) => setBulkUnitId(e.target.value)}
+                  options={units
+                    .filter((u) => u.is_active && u.id !== baseUnitId)
+                    .map((u) => ({ value: u.id, label: `${u.name} (${u.code})` }))}
+                />
+                <Input
+                  label="Số lượng / 1 Thùng"
+                  type="number"
+                  step="any"
+                  min={1}
+                  placeholder="Ví dụ: 100"
+                  value={bulkFactor}
+                  onChange={(e) => setBulkFactor(e.target.value)}
+                />
+                <Input
+                  label="Giá bán sỉ / Thùng (VND)"
+                  type="number"
+                  min={0}
+                  placeholder="Ví dụ: 270000"
+                  value={bulkPrice}
+                  onChange={(e) => setBulkPrice(e.target.value)}
+                />
+              </div>
+            )}
+          </div>
+
           <label className="flex items-center gap-2 text-xs text-ink">
             <input
               type="checkbox"
