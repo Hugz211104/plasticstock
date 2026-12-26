@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Printer, RotateCcw, Search, ShoppingCart, Trash2 } from 'lucide-react';
+import { Minus, Plus, Printer, ReceiptText, RotateCcw, Search, ShoppingCart, Trash2 } from 'lucide-react';
 import { createAndPostStockDocument, queryKeys, requireSupabase } from '@/lib/api';
 import { createIdempotencyKey } from '@/lib/idempotency';
 import { mapAppError } from '@/lib/errors';
@@ -15,6 +16,7 @@ import { LoadingState } from '@/components/common/LoadingState';
 import { ErrorState } from '@/components/common/ErrorState';
 import { formatDateTime, formatQty, formatVnd } from '@/utils/format';
 import type { Database, DiscountType } from '@/types/database.types';
+import type { PosPrefillState } from '@/features/orders/OrdersPage';
 
 type DocRow = Database['public']['Tables']['stock_documents']['Row'];
 
@@ -30,6 +32,7 @@ interface PosSku {
   sku_code: string;
   name: string;
   base_unit_name: string;
+  allow_fractional: boolean;
   stock: number;
   salesUnits: PosSalesUnit[];
 }
@@ -43,6 +46,7 @@ interface CartLine {
   unit_name: string;
   unit_price: number;
   quantity: number;
+  allow_fractional: boolean;
   discount_type: DiscountType;
   discount_value: number;
 }
@@ -56,6 +60,8 @@ interface ReceiptPreviewData {
   discount_total: number;
   total: number;
   paid_amount: number;
+  cash_received?: number;
+  change_due?: number;
   lines: {
     name: string;
     unit_name: string;
@@ -77,11 +83,18 @@ export function PosPage() {
   const isAdmin = profile?.role === 'ADMIN';
   const queryClient = useQueryClient();
   const toast = useToast();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const prefillAppliedRef = useRef<string | null>(null);
+  const initialPrefill = (location.state as { prefill?: PosPrefillState } | null)?.prefill ?? null;
 
   const [search, setSearch] = useState('');
   const [cart, setCart] = useState<CartLine[]>([]);
+  const [prefillSource, setPrefillSource] = useState<string | null>(null);
   const [customerId, setCustomerId] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'bank_transfer'>('cash');
+  const [cashReceivedInput, setCashReceivedInput] = useState('');
   const [paidInput, setPaidInput] = useState('');
   const [isCredit, setIsCredit] = useState(false);
   const [note, setNote] = useState('');
@@ -89,12 +102,29 @@ export function PosPage() {
   const [reverseDoc, setReverseDoc] = useState<DocRow | null>(null);
   const [reverseReason, setReverseReason] = useState('');
 
+  // F2 keyboard shortcut to jump directly into product search
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'F2') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   const posDataQuery = useQuery({
     queryKey: ['pos-catalog'],
     queryFn: async () => {
       const supabase = requireSupabase();
       const [skusRes, convRes, unitsRes, balRes, custRes, salesRes, storeRes] = await Promise.all([
-        supabase.from('product_skus').select('id, sku_code, name, base_unit_id').eq('is_active', true).order('sku_code'),
+        supabase
+          .from('product_skus')
+          .select('id, sku_code, name, base_unit_id, allow_fractional')
+          .eq('is_active', true)
+          .order('sku_code'),
         supabase.from('sku_unit_conversions').select('*').eq('is_active', true).eq('is_sales_unit', true),
         supabase.from('units').select('id, name'),
         supabase.from('inventory_balances').select('sku_id, quantity_on_hand'),
@@ -104,7 +134,7 @@ export function PosPage() {
           .select('*')
           .eq('doc_type', 'sale')
           .order('created_at', { ascending: false })
-          .limit(20),
+          .limit(10),
         supabase.from('store_settings').select('*').eq('id', 1).maybeSingle(),
       ]);
 
@@ -137,11 +167,45 @@ export function PosPage() {
             sku_code: s.sku_code,
             name: s.name,
             base_unit_name: unitMap.get(s.base_unit_id) ?? '—',
+            allow_fractional: s.allow_fractional,
             stock: balMap.get(s.id) ?? 0,
             salesUnits,
           };
         })
         .filter((s) => s.salesUnits.length > 0);
+
+      if (initialPrefill && prefillAppliedRef.current !== initialPrefill.sourceDocNumber) {
+        prefillAppliedRef.current = initialPrefill.sourceDocNumber;
+        const skuMap = new Map(skus.map((s) => [s.id, s]));
+        const nextCart: CartLine[] = [];
+        for (const line of initialPrefill.lines) {
+          const sku = skuMap.get(line.sku_id);
+          const unit = sku?.salesUnits.find((u) => u.unit_id === line.unit_id) ?? sku?.salesUnits[0];
+          if (!sku || !unit) continue;
+          nextCart.push({
+            key: `${sku.id}-${unit.unit_id}`,
+            sku_id: sku.id,
+            sku_code: sku.sku_code,
+            name: sku.name,
+            unit_id: unit.unit_id,
+            unit_name: unit.unit_name,
+            unit_price: unit.selling_price,
+            quantity: line.quantity,
+            allow_fractional: sku.allow_fractional,
+            discount_type: line.discount_type,
+            discount_value: line.discount_value,
+          });
+        }
+        if (nextCart.length > 0) {
+          setCart(nextCart);
+          setCustomerId(initialPrefill.customerId);
+          setPrefillSource(initialPrefill.sourceDocNumber);
+          toast.info(
+            `Đã nạp ${nextCart.length} dòng từ đơn ${initialPrefill.sourceDocNumber}. Chỉnh lại số lượng rồi bấm Thanh toán.`,
+          );
+        }
+        navigate('/pos', { replace: true, state: null });
+      }
 
       return { skus, customers: custRes.data, custMap, recentSales: salesRes.data, store: storeRes.data };
     },
@@ -160,6 +224,8 @@ export function PosPage() {
   }, [cart]);
 
   const effectivePaidAmount = isCredit ? Math.max(0, Math.round(Number(paidInput || '0'))) : totals.total;
+  const cashReceived = cashReceivedInput ? Math.max(0, Math.round(Number(cashReceivedInput))) : 0;
+  const changeDue = paymentMethod === 'cash' && !isCredit && cashReceived > 0 ? cashReceived - totals.total : null;
 
   const checkoutMutation = useMutation({
     mutationFn: async () => {
@@ -175,7 +241,7 @@ export function PosPage() {
       const res = await createAndPostStockDocument({
         doc_type: 'sale',
         customer_id: customerId || null,
-        note,
+        note: prefillSource ? `${note ? `${note} · ` : ''}Lập lại từ ${prefillSource}` : note,
         created_by: user.id,
         lines: cart.map((line) => ({
           sku_id: line.sku_id,
@@ -201,6 +267,8 @@ export function PosPage() {
         discount_total: totals.discountTotal,
         total: totals.total,
         paid_amount: effectivePaidAmount,
+        cash_received: paymentMethod === 'cash' && !isCredit && cashReceived > 0 ? cashReceived : undefined,
+        change_due: changeDue != null && changeDue >= 0 ? changeDue : undefined,
         lines: cart.map((l) => {
           const gross = Math.round(l.quantity * l.unit_price);
           const disc = calcLineDiscount(gross, l.discount_type, l.discount_value);
@@ -220,10 +288,13 @@ export function PosPage() {
     onSuccess: (preview) => {
       setReceipt(preview);
       setCart([]);
+      setPrefillSource(null);
       setPaidInput('');
+      setCashReceivedInput('');
       setIsCredit(false);
       setNote('');
       void queryClient.invalidateQueries({ queryKey: ['pos-catalog'] });
+      void queryClient.invalidateQueries({ queryKey: ['orders-history'] });
       void queryClient.invalidateQueries({ queryKey: queryKeys.inventoryBalances });
       void queryClient.invalidateQueries({ queryKey: queryKeys.dashboard });
       toast.success(`Đã thanh toán & ghi sổ đơn ${preview.doc_number}.`);
@@ -249,6 +320,7 @@ export function PosPage() {
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['pos-catalog'] });
+      void queryClient.invalidateQueries({ queryKey: ['orders-history'] });
       void queryClient.invalidateQueries({ queryKey: queryKeys.inventoryBalances });
       toast.success('Đã đảo đơn bán, hoàn tồn kho và hoàn tiền liên quan.');
       setReverseDoc(null);
@@ -264,7 +336,7 @@ export function PosPage() {
     setCart((prev) => {
       const existing = prev.find((l) => l.sku_id === sku.id && l.unit_id === unit.unit_id);
       if (existing) {
-        return prev.map((l) => (l.key === existing.key ? { ...l, quantity: l.quantity + 1 } : l));
+        return prev.map((l) => (l.key === existing.key ? { ...l, quantity: Number((l.quantity + 1).toFixed(3)) } : l));
       }
       return [
         ...prev,
@@ -277,11 +349,24 @@ export function PosPage() {
           unit_name: unit.unit_name,
           unit_price: unit.selling_price,
           quantity: 1,
+          allow_fractional: sku.allow_fractional,
           discount_type: 'none',
           discount_value: 0,
         },
       ];
     });
+  };
+
+  const adjustLineQty = (key: string, delta: number) => {
+    setCart((prev) =>
+      prev
+        .map((l) => {
+          if (l.key !== key) return l;
+          const nextQty = Number((l.quantity + delta).toFixed(3));
+          return { ...l, quantity: nextQty };
+        })
+        .filter((l) => l.quantity > 0),
+    );
   };
 
   const filteredSkus = useMemo(() => {
@@ -342,10 +427,33 @@ export function PosPage() {
 
   return (
     <div className="space-y-5">
-      <div className="print:hidden">
-        <p className="font-mono text-[11px] uppercase tracking-widest text-ink-muted">Bán hàng tại quầy</p>
-        <h1 className="mt-1 text-2xl font-semibold tracking-tight text-ink">POS Bán hàng & In hóa đơn 80mm</h1>
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between print:hidden">
+        <div>
+          <p className="font-mono text-[11px] uppercase tracking-widest text-ink-muted">Bán hàng tại quầy</p>
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-ink">POS Bán hàng &amp; In hóa đơn 80mm</h1>
+        </div>
+        <Link to="/orders">
+          <Button variant="outline" size="sm">
+            <ReceiptText className="h-4 w-4" aria-hidden="true" />
+            Xem Lịch sử đơn hàng
+          </Button>
+        </Link>
       </div>
+
+      {prefillSource && (
+        <div className="flex items-center justify-between gap-3 rounded-md border border-primary/30 bg-primary-soft px-4 py-2.5 text-xs text-primary print:hidden">
+          <span>
+            Đang lập lại đơn từ <strong className="font-mono">{prefillSource}</strong> — điều chỉnh số lượng đúng rồi bấm Thanh toán.
+          </span>
+          <button
+            type="button"
+            onClick={() => setPrefillSource(null)}
+            className="font-semibold underline cursor-pointer"
+          >
+            Ẩn
+          </button>
+        </div>
+      )}
 
       <div className="grid gap-5 lg:grid-cols-12 print:hidden">
         {/* Left: Product picker */}
@@ -353,49 +461,61 @@ export function PosPage() {
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-ink-muted" />
             <input
+              ref={searchInputRef}
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Tìm nhanh mã SKU hoặc tên sản phẩm nhựa..."
+              placeholder="Tìm nhanh mã SKU hoặc tên sản phẩm nhựa... (Nhấn F2)"
               className="h-11 w-full rounded-md border border-border-strong bg-surface pr-3 pl-9 text-sm text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
             />
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
             {filteredSkus.length === 0 ? (
-              <Card className="sm:col-span-2">
+              <Card className="sm:col-span-2" padding="md">
                 <p className="text-center text-sm text-ink-muted">
-                  Chưa có sản phẩm nào được bật giá bán. Hãy thêm sản phẩm và giá bán trong mục Sản phẩm.
+                  Chưa có sản phẩm nào phù hợp. Hãy thêm sản phẩm và giá bán trong mục Sản phẩm.
                 </p>
               </Card>
             ) : (
-              filteredSkus.map((sku) => (
-                <Card key={sku.id} padding="sm" className="flex flex-col justify-between gap-2.5">
-                  <div>
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="font-mono text-[11px] font-semibold text-ink-muted">{sku.sku_code}</span>
-                      <Badge tone={sku.stock > 0 ? 'success' : 'danger'}>
-                        Tồn: {formatQty(sku.stock)} {sku.base_unit_name}
-                      </Badge>
+              filteredSkus.map((sku) => {
+                const largestUnit = sku.salesUnits[sku.salesUnits.length - 1];
+                const bulkHint =
+                  largestUnit && largestUnit.factor_to_base > 1 && sku.stock > 0
+                    ? `≈ ${formatQty(Math.floor((sku.stock / largestUnit.factor_to_base) * 10) / 10)} ${largestUnit.unit_name}`
+                    : null;
+
+                return (
+                  <Card key={sku.id} padding="sm" className="flex flex-col justify-between gap-2.5">
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="font-mono text-[11px] font-semibold text-ink-muted">{sku.sku_code}</span>
+                        <div className="text-right">
+                          <Badge tone={sku.stock > 0 ? 'success' : 'danger'}>
+                            Tồn: {formatQty(sku.stock)} {sku.base_unit_name}
+                          </Badge>
+                          {bulkHint && <p className="mt-0.5 font-mono text-[10px] text-ink-muted">{bulkHint}</p>}
+                        </div>
+                      </div>
+                      <p className="mt-1 text-sm font-semibold text-ink">{sku.name}</p>
                     </div>
-                    <p className="mt-1 text-sm font-semibold text-ink">{sku.name}</p>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {sku.salesUnits.map((u) => (
-                      <button
-                        key={u.unit_id}
-                        type="button"
-                        disabled={sku.stock <= 0}
-                        onClick={() => addToCart(sku, u)}
-                        className="rounded border border-border-strong bg-surface-muted px-2.5 py-1.5 text-left text-xs transition-colors hover:border-primary hover:bg-primary-soft disabled:opacity-40 cursor-pointer"
-                      >
-                        <span className="font-medium text-ink">{u.unit_name}</span>{' '}
-                        <span className="font-mono font-semibold text-primary">{formatVnd(u.selling_price)}</span>
-                      </button>
-                    ))}
-                  </div>
-                </Card>
-              ))
+                    <div className="flex flex-wrap gap-1.5">
+                      {sku.salesUnits.map((u) => (
+                        <button
+                          key={u.unit_id}
+                          type="button"
+                          disabled={sku.stock <= 0}
+                          onClick={() => addToCart(sku, u)}
+                          className="rounded border border-border-strong bg-surface-muted px-2.5 py-1.5 text-left text-xs transition-colors hover:border-primary hover:bg-primary-soft disabled:opacity-40 cursor-pointer"
+                        >
+                          <span className="font-medium text-ink">{u.unit_name}</span>{' '}
+                          <span className="font-mono font-semibold text-primary">{formatVnd(u.selling_price)}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </Card>
+                );
+              })
             )}
           </div>
         </div>
@@ -411,7 +531,10 @@ export function PosPage() {
               {cart.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => setCart([])}
+                  onClick={() => {
+                    setCart([]);
+                    setPrefillSource(null);
+                  }}
                   className="text-xs font-medium text-danger hover:underline cursor-pointer"
                 >
                   Xóa hết
@@ -421,13 +544,14 @@ export function PosPage() {
 
             {cart.length === 0 ? (
               <p className="py-6 text-center text-xs text-ink-muted">
-                Chọn sản phẩm & đơn vị (Thùng / Lốc / Cái) bên trái để thêm vào đơn.
+                Chọn sản phẩm &amp; đơn vị (Cái / Lốc / Thùng / Kg) bên trái để thêm vào đơn.
               </p>
             ) : (
               <div className="max-h-72 space-y-2.5 overflow-y-auto pr-1">
                 {cart.map((line) => {
                   const gross = Math.round(line.quantity * line.unit_price);
                   const disc = calcLineDiscount(gross, line.discount_type, line.discount_value);
+                  const step = line.allow_fractional ? 0.5 : 1;
                   return (
                     <div key={line.key} className="rounded-md border border-border bg-surface-muted p-2.5 text-xs">
                       <div className="flex items-start justify-between gap-2">
@@ -446,19 +570,37 @@ export function PosPage() {
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
                       </div>
-                      <div className="mt-2 grid grid-cols-3 gap-1.5">
-                        <input
-                          aria-label="Số lượng"
-                          type="number"
-                          min={1}
-                          step="any"
-                          value={line.quantity}
-                          onChange={(e) => {
-                            const q = Math.max(0.001, Number(e.target.value) || 1);
-                            setCart((prev) => prev.map((l) => (l.key === line.key ? { ...l, quantity: q } : l)));
-                          }}
-                          className="h-8 rounded border border-border-strong bg-surface px-2 font-mono text-xs"
-                        />
+                      <div className="mt-2 grid grid-cols-12 gap-1.5">
+                        <div className="col-span-5 flex items-center gap-1">
+                          <button
+                            type="button"
+                            aria-label="Giảm số lượng"
+                            onClick={() => adjustLineQty(line.key, -step)}
+                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded border border-border-strong bg-surface text-ink hover:bg-rail cursor-pointer"
+                          >
+                            <Minus className="h-3.5 w-3.5" />
+                          </button>
+                          <input
+                            aria-label="Số lượng"
+                            type="number"
+                            min={step}
+                            step="any"
+                            value={line.quantity}
+                            onChange={(e) => {
+                              const q = Math.max(0.001, Number(e.target.value) || 1);
+                              setCart((prev) => prev.map((l) => (l.key === line.key ? { ...l, quantity: q } : l)));
+                            }}
+                            className="h-8 w-full rounded border border-border-strong bg-surface px-1.5 text-center font-mono text-xs"
+                          />
+                          <button
+                            type="button"
+                            aria-label="Tăng số lượng"
+                            onClick={() => adjustLineQty(line.key, step)}
+                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded border border-border-strong bg-surface text-ink hover:bg-rail cursor-pointer"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                         <select
                           aria-label="Loại chiết khấu"
                           value={line.discount_type}
@@ -471,7 +613,7 @@ export function PosPage() {
                               ),
                             )
                           }
-                          className="h-8 rounded border border-border-strong bg-surface px-1.5 text-[11px]"
+                          className="col-span-4 h-8 rounded border border-border-strong bg-surface px-1.5 text-[11px]"
                         >
                           <option value="none">Không CK</option>
                           <option value="fixed_vnd">Giảm VND</option>
@@ -490,7 +632,7 @@ export function PosPage() {
                               ),
                             )
                           }
-                          className="h-8 rounded border border-border-strong bg-surface px-2 font-mono text-xs disabled:opacity-40"
+                          className="col-span-3 h-8 rounded border border-border-strong bg-surface px-2 font-mono text-xs disabled:opacity-40"
                         />
                       </div>
                       <div className="mt-1.5 flex justify-between font-mono text-[11px]">
@@ -557,7 +699,7 @@ export function PosPage() {
                 Bán công nợ / Trả một phần (yêu cầu chọn khách hàng)
               </label>
 
-              {isCredit && (
+              {isCredit ? (
                 <Input
                   label="Khách thanh toán trước (VND)"
                   type="number"
@@ -567,6 +709,47 @@ export function PosPage() {
                   value={paidInput}
                   onChange={(e) => setPaidInput(e.target.value)}
                 />
+              ) : (
+                paymentMethod === 'cash' &&
+                totals.total > 0 && (
+                  <div className="space-y-2 rounded-md border border-border bg-surface-muted/60 p-2.5">
+                    <Input
+                      label="Tiền khách đưa (VND)"
+                      type="number"
+                      min={0}
+                      placeholder={String(totals.total)}
+                      value={cashReceivedInput}
+                      onChange={(e) => setCashReceivedInput(e.target.value)}
+                    />
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setCashReceivedInput(String(totals.total))}
+                        className="rounded border border-border-strong bg-surface px-2 py-1 font-mono text-[11px] hover:border-primary cursor-pointer"
+                      >
+                        Đủ tiền
+                      </button>
+                      {[100000, 200000, 500000, 1000000].map((amt) => (
+                        <button
+                          key={amt}
+                          type="button"
+                          onClick={() => setCashReceivedInput(String(amt))}
+                          className="rounded border border-border-strong bg-surface px-2 py-1 font-mono text-[11px] hover:border-primary cursor-pointer"
+                        >
+                          {amt / 1000}k
+                        </button>
+                      ))}
+                    </div>
+                    {changeDue != null && (
+                      <div className="flex justify-between font-mono text-xs font-semibold">
+                        <span className="text-ink-muted">{changeDue >= 0 ? 'Tiền thối lại:' : 'Khách đưa thiếu:'}</span>
+                        <span className={changeDue >= 0 ? 'text-primary' : 'text-danger'}>
+                          {formatVnd(Math.abs(changeDue))}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )
               )}
 
               <div className="space-y-1 rounded-md border border-border bg-surface-muted p-3 text-xs">
@@ -597,7 +780,7 @@ export function PosPage() {
                 isLoading={checkoutMutation.isPending}
                 onClick={() => checkoutMutation.mutate()}
               >
-                Thanh toán & Ghi sổ đơn bán
+                Thanh toán &amp; Ghi sổ đơn bán
               </Button>
             </div>
           </Card>
@@ -606,7 +789,12 @@ export function PosPage() {
 
       {/* Recent Sales */}
       <Card padding="sm" className="print:hidden">
-        <h2 className="mb-3 text-sm font-semibold text-ink">20 đơn bán hàng gần nhất</h2>
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-ink">10 đơn bán hàng gần nhất</h2>
+          <Link to="/orders" className="text-xs font-medium text-primary hover:underline">
+            Xem tất cả lịch sử đơn →
+          </Link>
+        </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="border-b border-border bg-surface-muted text-ink-muted">
@@ -702,6 +890,18 @@ export function PosPage() {
               <span>Đã thanh toán:</span>
               <span>{formatVnd(receipt.paid_amount)}</span>
             </div>
+            {receipt.cash_received != null && (
+              <div className="flex justify-between">
+                <span>Khách đưa:</span>
+                <span>{formatVnd(receipt.cash_received)}</span>
+              </div>
+            )}
+            {receipt.change_due != null && (
+              <div className="flex justify-between">
+                <span>Tiền thối lại:</span>
+                <span>{formatVnd(receipt.change_due)}</span>
+              </div>
+            )}
             {receipt.total - receipt.paid_amount > 0 && (
               <div className="flex justify-between font-semibold">
                 <span>Còn nợ:</span>
@@ -767,6 +967,18 @@ export function PosPage() {
                     <span>Đã thanh toán:</span>
                     <span>{formatVnd(receipt.paid_amount)}</span>
                   </div>
+                  {receipt.cash_received != null && (
+                    <div className="flex justify-between">
+                      <span>Khách đưa:</span>
+                      <span>{formatVnd(receipt.cash_received)}</span>
+                    </div>
+                  )}
+                  {receipt.change_due != null && (
+                    <div className="flex justify-between">
+                      <span>Tiền thối lại:</span>
+                      <span>{formatVnd(receipt.change_due)}</span>
+                    </div>
+                  )}
                   {receipt.total - receipt.paid_amount > 0 && (
                     <div className="flex justify-between font-semibold">
                       <span>Còn nợ:</span>
@@ -788,37 +1000,37 @@ export function PosPage() {
             </div>
           )}
         </Modal>
-      </div>
 
-      <Modal
-        open={Boolean(reverseDoc)}
-        onClose={() => setReverseDoc(null)}
-        title={reverseDoc ? `Đảo đơn bán ${reverseDoc.doc_number}` : 'Đảo đơn bán'}
-      >
-        <form
-          className="space-y-4"
-          onSubmit={(e) => {
-            e.preventDefault();
-            reverseMutation.mutate();
-          }}
+        <Modal
+          open={Boolean(reverseDoc)}
+          onClose={() => setReverseDoc(null)}
+          title={reverseDoc ? `Đảo đơn bán ${reverseDoc.doc_number}` : 'Đảo đơn bán'}
         >
-          <Input
-            label="Lý do đảo đơn"
-            required
-            placeholder="Khách trả lại toàn bộ hàng, lập nhầm đơn..."
-            value={reverseReason}
-            onChange={(e) => setReverseReason(e.target.value)}
-          />
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setReverseDoc(null)}>
-              Hủy
-            </Button>
-            <Button type="submit" variant="danger" isLoading={reverseMutation.isPending}>
-              Xác nhận đảo đơn
-            </Button>
-          </div>
-        </form>
-      </Modal>
+          <form
+            className="space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              reverseMutation.mutate();
+            }}
+          >
+            <Input
+              label="Lý do đảo đơn"
+              required
+              placeholder="Khách trả lại toàn bộ hàng, lập nhầm đơn..."
+              value={reverseReason}
+              onChange={(e) => setReverseReason(e.target.value)}
+            />
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setReverseDoc(null)}>
+                Hủy
+              </Button>
+              <Button type="submit" variant="danger" isLoading={reverseMutation.isPending}>
+                Xác nhận đảo đơn
+              </Button>
+            </div>
+          </form>
+        </Modal>
+      </div>
     </div>
   );
 }

@@ -12,6 +12,7 @@ import { CategoriesPage } from '@/features/categories/CategoriesPage';
 import { SuppliersPage } from '@/features/suppliers/SuppliersPage';
 import { CustomersPage } from '@/features/customers/CustomersPage';
 import { PosPage } from '@/features/pos/PosPage';
+import { OrdersPage } from '@/features/orders/OrdersPage';
 import { InventoryPage } from '@/features/inventory/InventoryPage';
 import { ReceiptsPage } from '@/features/receipts/ReceiptsPage';
 import { IssuesPage } from '@/features/issues/IssuesPage';
@@ -127,6 +128,14 @@ export function AppRoutes() {
           element={
             <RoleGuard allowed={['ADMIN', 'SALES']}>
               <PosPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="orders"
+          element={
+            <RoleGuard allowed={['ADMIN', 'SALES']}>
+              <OrdersPage />
             </RoleGuard>
           }
         />

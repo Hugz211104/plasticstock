@@ -6,6 +6,7 @@ import {
   FolderTree,
   LayoutDashboard,
   Package,
+  ReceiptText,
   ShoppingCart,
   Truck,
   UserCheck,
@@ -34,6 +35,7 @@ export const NAV_SECTIONS: Record<NavItem['section'], string> = {
 export const NAV_ITEMS: readonly NavItem[] = [
   { to: '/', label: 'Tổng quan', icon: LayoutDashboard, section: 'overview', allowedRoles: ['ADMIN', 'SALES', 'WAREHOUSE'] },
   { to: '/pos', label: 'Bán hàng POS', icon: ShoppingCart, section: 'sales', allowedRoles: ['ADMIN', 'SALES'] },
+  { to: '/orders', label: 'Lịch sử đơn hàng', icon: ReceiptText, section: 'sales', allowedRoles: ['ADMIN', 'SALES'] },
   { to: '/customers', label: 'Khách hàng & Công nợ', icon: UserCheck, section: 'sales', allowedRoles: ['ADMIN', 'SALES'] },
   { to: '/products', label: 'Sản phẩm & Bảng giá', icon: Package, section: 'catalog', allowedRoles: ['ADMIN', 'SALES', 'WAREHOUSE'] },
   { to: '/categories', label: 'Danh mục hàng', icon: FolderTree, section: 'catalog', allowedRoles: ['ADMIN', 'WAREHOUSE'] },

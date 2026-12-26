@@ -10,6 +10,7 @@ describe('3-Role RBAC Navigation Matrix', () => {
       expect.arrayContaining([
         '/',
         '/pos',
+        '/orders',
         '/customers',
         '/products',
         '/categories',
@@ -25,7 +26,7 @@ describe('3-Role RBAC Navigation Matrix', () => {
 
   it('restricts SALES from warehouse receipts/issues, suppliers, categories, reports, and users', () => {
     const salesRoutes = NAV_ITEMS.filter((i) => hasAnyRole('SALES', i.allowedRoles)).map((i) => i.to);
-    expect(salesRoutes).toEqual(expect.arrayContaining(['/', '/pos', '/customers', '/products', '/inventory']));
+    expect(salesRoutes).toEqual(expect.arrayContaining(['/', '/pos', '/orders', '/customers', '/products', '/inventory']));
     expect(salesRoutes).not.toContain('/receipts');
     expect(salesRoutes).not.toContain('/issues');
     expect(salesRoutes).not.toContain('/suppliers');
@@ -39,6 +40,7 @@ describe('3-Role RBAC Navigation Matrix', () => {
       expect.arrayContaining(['/', '/products', '/categories', '/suppliers', '/inventory', '/receipts', '/issues']),
     );
     expect(whRoutes).not.toContain('/pos');
+    expect(whRoutes).not.toContain('/orders');
     expect(whRoutes).not.toContain('/customers');
     expect(whRoutes).not.toContain('/reports');
     expect(whRoutes).not.toContain('/users');
