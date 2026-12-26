@@ -71,7 +71,9 @@ export function InventoryPage() {
   const [adjustOpen, setAdjustOpen] = useState(false);
 
   // Adjust form state
+  const [adjMode, setAdjMode] = useState<'count' | 'delta'>('count');
   const [adjSkuId, setAdjSkuId] = useState('');
+  const [adjCounted, setAdjCounted] = useState('');
   const [adjDelta, setAdjDelta] = useState('');
   const [adjCost, setAdjCost] = useState('');
   const [adjReason, setAdjReason] = useState('');
@@ -150,17 +152,27 @@ export function InventoryPage() {
   const adjustMutation = useMutation({
     mutationFn: async () => {
       if (!user) throw new Error('Phiên đăng nhập không hợp lệ.');
+      const sku = balancesQuery.data?.find((s) => s.sku_id === adjSkuId);
+      if (!sku) throw new Error('Vui lòng chọn mã hàng.');
+
+      const computedDelta =
+        adjMode === 'count'
+          ? Number((Number(adjCounted) - sku.quantity_on_hand).toFixed(3))
+          : Number(adjDelta);
+
+      if (adjMode === 'count' && (adjCounted.trim() === '' || Number(adjCounted) < 0)) {
+        throw new Error('Vui lòng nhập số tồn thực tế hợp lệ (≥ 0).');
+      }
+
       const parsed = adjustSchema.safeParse({
         sku_id: adjSkuId,
-        delta: adjDelta,
+        delta: computedDelta,
         reason: adjReason,
         unit_cost: adjCost ? Number(adjCost) : undefined,
       });
       if (!parsed.success) {
         throw new Error(parsed.error.issues[0]?.message ?? 'Thông tin điều chỉnh không hợp lệ.');
       }
-      const sku = balancesQuery.data?.find((s) => s.sku_id === parsed.data.sku_id);
-      if (!sku) throw new Error('Không tìm thấy mã hàng.');
 
       await createAndPostStockDocument({
         doc_type: 'adjust',
@@ -228,6 +240,22 @@ export function InventoryPage() {
   );
 
   const selectedAdjSku = balancesQuery.data?.find((s) => s.sku_id === adjSkuId);
+  const previewCountDelta =
+    adjMode === 'count' && selectedAdjSku && adjCounted.trim() !== '' && Number.isFinite(Number(adjCounted))
+      ? Number((Number(adjCounted) - selectedAdjSku.quantity_on_hand).toFixed(3))
+      : null;
+
+  const openQuickCount = (sku?: InventoryRow) => {
+    const target = sku ?? balancesQuery.data?.[0];
+    setAdjMode('count');
+    setAdjSkuId(target?.sku_id ?? '');
+    setAdjCounted(target ? String(target.quantity_on_hand) : '');
+    setAdjDelta('');
+    setAdjCost('');
+    setAdjReason('Kiểm kê thực tế tại kho');
+    setAdjError(null);
+    setAdjustOpen(true);
+  };
 
   const balanceColumns: Column<InventoryRow>[] = [
     {
@@ -297,6 +325,21 @@ export function InventoryPage() {
           <Badge tone="success">Đủ hàng</Badge>
         ),
     },
+    ...(canManageWarehouse
+      ? ([
+          {
+            key: 'quick_count',
+            header: 'Kiểm kho',
+            align: 'right',
+            render: (r: InventoryRow) => (
+              <Button size="sm" variant="outline" onClick={() => openQuickCount(r)}>
+                <Scale className="h-3.5 w-3.5" aria-hidden="true" />
+                Kiểm nhanh
+              </Button>
+            ),
+          },
+        ] as Column<InventoryRow>[])
+      : []),
   ];
 
   const ledgerColumns: Column<LedgerRow>[] = [
@@ -373,16 +416,7 @@ export function InventoryPage() {
               <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
               Đối soát sổ kho
             </Button>
-            <Button
-              onClick={() => {
-                setAdjSkuId(balancesQuery.data?.[0]?.sku_id ?? '');
-                setAdjDelta('');
-                setAdjCost('');
-                setAdjReason('');
-                setAdjError(null);
-                setAdjustOpen(true);
-              }}
-            >
+            <Button onClick={() => openQuickCount()}>
               <Scale className="h-4 w-4" aria-hidden="true" />
               Kiểm kê / Điều chỉnh
             </Button>
@@ -495,12 +529,12 @@ export function InventoryPage() {
         </Card>
       )}
 
-      {/* Adjustment Modal */}
+      {/* Adjustment / Mobile Physical Count Modal */}
       <Modal
         open={adjustOpen}
         onClose={() => setAdjustOpen(false)}
-        title="Phiếu kiểm kê / Điều chỉnh tồn kho"
-        description="Nhập số dương (+5) để điều chỉnh tăng, số âm (-3) để điều chỉnh giảm theo đơn vị cơ bản."
+        title="Kiểm kê / Điều chỉnh tồn kho"
+        description="Gõ số lượng thực tế đếm được trên kệ — hệ thống tự tính chênh lệch và ghi sổ kho."
       >
         <form
           className="space-y-4"
@@ -515,29 +549,96 @@ export function InventoryPage() {
               {adjError}
             </div>
           )}
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setAdjMode('count')}
+              className={`min-h-10 rounded-md border text-xs font-semibold cursor-pointer ${
+                adjMode === 'count' ? 'border-primary bg-primary-soft text-primary' : 'border-border-strong bg-surface text-ink'
+              }`}
+            >
+              Đếm tồn thực tế
+            </button>
+            <button
+              type="button"
+              onClick={() => setAdjMode('delta')}
+              className={`min-h-10 rounded-md border text-xs font-semibold cursor-pointer ${
+                adjMode === 'delta' ? 'border-primary bg-primary-soft text-primary' : 'border-border-strong bg-surface text-ink'
+              }`}
+            >
+              Nhập chênh lệch (+/-)
+            </button>
+          </div>
+
           <Select
             label="Mã hàng (SKU)"
             required
             value={adjSkuId}
-            onChange={(e) => setAdjSkuId(e.target.value)}
+            onChange={(e) => {
+              setAdjSkuId(e.target.value);
+              const next = balancesQuery.data?.find((s) => s.sku_id === e.target.value);
+              if (next) setAdjCounted(String(next.quantity_on_hand));
+            }}
             options={(balancesQuery.data ?? []).map((s) => ({
               value: s.sku_id,
-              label: `${s.sku_code} — ${s.name} (Tồn: ${formatQty(s.quantity_on_hand)} ${s.base_unit_name})`,
+              label: `${s.sku_code} — ${s.name} (Sổ: ${formatQty(s.quantity_on_hand)} ${s.base_unit_name})`,
             }))}
           />
+
+          {selectedAdjSku && (
+            <div className="flex items-center justify-between rounded-md border border-border bg-surface-muted px-3.5 py-2.5 text-xs">
+              <span className="text-ink-muted">Tồn trên máy hiện tại:</span>
+              <span className="font-mono font-semibold text-ink">
+                {formatQty(selectedAdjSku.quantity_on_hand)} {selectedAdjSku.base_unit_name}
+              </span>
+            </div>
+          )}
+
           <div className="grid gap-4 sm:grid-cols-2">
-            <Input
-              label={`Số lượng chênh lệch (${selectedAdjSku?.base_unit_name ?? 'ĐV cơ bản'})`}
-              type="number"
-              step="any"
-              required
-              placeholder="Ví dụ: 10 hoặc -2"
-              value={adjDelta}
-              onChange={(e) => setAdjDelta(e.target.value)}
-            />
+            {adjMode === 'count' ? (
+              <div className="space-y-1.5">
+                <Input
+                  label={`Tồn thực tế đếm được (${selectedAdjSku?.base_unit_name ?? 'ĐV cơ bản'})`}
+                  type="number"
+                  inputMode="decimal"
+                  step="any"
+                  min={0}
+                  required
+                  value={adjCounted}
+                  onChange={(e) => setAdjCounted(e.target.value)}
+                />
+                {previewCountDelta != null && (
+                  <p
+                    className={`font-mono text-xs font-semibold ${
+                      previewCountDelta === 0
+                        ? 'text-ink-muted'
+                        : previewCountDelta > 0
+                          ? 'text-primary'
+                          : 'text-danger'
+                    }`}
+                  >
+                    Chênh lệch: {previewCountDelta > 0 ? '+' : ''}
+                    {formatQty(previewCountDelta)} {selectedAdjSku?.base_unit_name}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <Input
+                label={`Số lượng chênh lệch (${selectedAdjSku?.base_unit_name ?? 'ĐV cơ bản'})`}
+                type="number"
+                inputMode="decimal"
+                step="any"
+                required
+                placeholder="Ví dụ: 10 hoặc -2"
+                value={adjDelta}
+                onChange={(e) => setAdjDelta(e.target.value)}
+              />
+            )}
             <Input
               label="Đơn giá vốn (VND)"
               type="number"
+              inputMode="numeric"
               min={0}
               placeholder="Bắt buộc nếu tăng khi tồn = 0"
               hint="Bỏ trống để giữ nguyên giá vốn bình quân hiện tại."
@@ -545,20 +646,36 @@ export function InventoryPage() {
               onChange={(e) => setAdjCost(e.target.value)}
             />
           </div>
-          <Input
-            label="Lý do điều chỉnh"
-            required
-            placeholder="Kiểm kê cuối tháng, vỡ hỏng khi vận chuyển..."
-            value={adjReason}
-            onChange={(e) => setAdjReason(e.target.value)}
-          />
+
+          <div className="space-y-2">
+            <Input
+              label="Lý do điều chỉnh"
+              required
+              placeholder="Kiểm kê thực tế tại kho, vỡ hỏng..."
+              value={adjReason}
+              onChange={(e) => setAdjReason(e.target.value)}
+            />
+            <div className="flex flex-wrap gap-1.5">
+              {['Kiểm kê thực tế tại kho', 'Hàng vỡ / hỏng', 'Nhập sót / thừa lô hàng'].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setAdjReason(preset)}
+                  className="rounded border border-border-strong bg-surface px-2.5 py-1 text-[11px] font-medium text-ink hover:border-primary cursor-pointer"
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="outline" onClick={() => setAdjustOpen(false)}>
               Hủy
             </Button>
             <Button type="submit" isLoading={adjustMutation.isPending}>
               <ClipboardCheck className="h-4 w-4" aria-hidden="true" />
-              Ghi sổ điều chỉnh
+              Ghi sổ kiểm kho
             </Button>
           </div>
         </form>

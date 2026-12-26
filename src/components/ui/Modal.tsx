@@ -32,7 +32,7 @@ export function Modal({ open, onClose, title, description, size = 'md', children
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/45 p-4 backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-ink/45 p-0 backdrop-blur-[1px] sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={title}
@@ -42,7 +42,7 @@ export function Modal({ open, onClose, title, description, size = 'md', children
     >
       <div
         className={cn(
-          'flex max-h-[90vh] w-full flex-col overflow-hidden rounded-lg border border-border-strong bg-surface shadow-xl',
+          'flex h-[94dvh] w-full flex-col overflow-hidden rounded-t-xl border border-border-strong bg-surface shadow-xl sm:h-auto sm:max-h-[90vh] sm:rounded-lg',
           sizeClasses[size],
         )}
       >

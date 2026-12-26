@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Banknote, Eye, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { Banknote, Eye, Minus, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { createAndPostStockDocument, queryKeys, requireSupabase } from '@/lib/api';
 import { createIdempotencyKey } from '@/lib/idempotency';
 import { mapAppError } from '@/lib/errors';
@@ -496,10 +496,16 @@ export function ReceiptsPage() {
               const wholesaleNum = Number(line.wholesale_price) || 0;
               const retailNum = Number(line.retail_price) || 0;
 
+              const lineQty = Number(line.quantity) || 0;
+              const lineTotalEst = Math.round(lineQty * importPrice);
+
               return (
                 <div key={line.key} className="space-y-2.5 rounded-md border border-border bg-surface-muted p-3">
-                  <div className="grid gap-2 sm:grid-cols-12">
+                  <div className="grid gap-2.5 sm:grid-cols-12">
                     <div className="sm:col-span-4">
+                      <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-ink-muted sm:hidden">
+                        Sản phẩm
+                      </span>
                       <select
                         aria-label="Chọn sản phẩm"
                         value={line.sku_id}
@@ -513,7 +519,7 @@ export function ReceiptsPage() {
                             retail_price: nextSku?.retailPrice != null ? String(nextSku.retailPrice) : '',
                           });
                         }}
-                        className="h-10 w-full rounded-md border border-border-strong bg-surface px-2.5 text-xs text-ink"
+                        className="h-11 w-full rounded-md border border-border-strong bg-surface px-2.5 text-xs text-ink"
                       >
                         <option value="">-- Chọn SKU --</option>
                         {skus.map((s) => (
@@ -524,6 +530,9 @@ export function ReceiptsPage() {
                       </select>
                     </div>
                     <div className="sm:col-span-3">
+                      <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-ink-muted sm:hidden">
+                        Đơn vị nhập
+                      </span>
                       <select
                         aria-label="Đơn vị nhập"
                         value={line.unit_id}
@@ -534,7 +543,7 @@ export function ReceiptsPage() {
                             wholesale_price: nextU?.selling_price != null ? String(nextU.selling_price) : '',
                           });
                         }}
-                        className="h-10 w-full rounded-md border border-border-strong bg-surface px-2.5 text-xs text-ink"
+                        className="h-11 w-full rounded-md border border-border-strong bg-surface px-2.5 text-xs text-ink"
                       >
                         <option value="">-- ĐV nhập --</option>
                         {unitOptions.map((u) => (
@@ -544,36 +553,67 @@ export function ReceiptsPage() {
                         ))}
                       </select>
                     </div>
-                    <div className="sm:col-span-2">
-                      <input
-                        aria-label="Số lượng"
-                        type="number"
-                        step="any"
-                        min={0.001}
-                        placeholder="SL nhập"
-                        value={line.quantity}
-                        onChange={(e) => updateLine(line.key, { quantity: e.target.value })}
-                        className="h-10 w-full rounded-md border border-border-strong bg-surface px-2.5 font-mono text-xs text-ink"
-                      />
+                    <div className="grid grid-cols-2 gap-2 sm:col-span-4 sm:grid-cols-2">
+                      <div>
+                        <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-ink-muted sm:hidden">
+                          Số lượng nhập
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            aria-label="Giảm số lượng nhập"
+                            onClick={() => updateLine(line.key, { quantity: String(Math.max(1, lineQty - 1)) })}
+                            className="flex h-11 w-9 shrink-0 items-center justify-center rounded border border-border-strong bg-surface text-ink hover:bg-rail cursor-pointer"
+                          >
+                            <Minus className="h-3.5 w-3.5" />
+                          </button>
+                          <input
+                            aria-label="Số lượng"
+                            type="number"
+                            inputMode="decimal"
+                            step="any"
+                            min={0.001}
+                            placeholder="SL"
+                            value={line.quantity}
+                            onChange={(e) => updateLine(line.key, { quantity: e.target.value })}
+                            className="h-11 w-full rounded-md border border-border-strong bg-surface px-2 text-center font-mono text-xs text-ink"
+                          />
+                          <button
+                            type="button"
+                            aria-label="Tăng số lượng nhập"
+                            onClick={() => updateLine(line.key, { quantity: String(lineQty + 1) })}
+                            className="flex h-11 w-9 shrink-0 items-center justify-center rounded border border-border-strong bg-surface text-ink hover:bg-rail cursor-pointer"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                      <div>
+                        <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-ink-muted sm:hidden">
+                          Giá nhập (VND)
+                        </span>
+                        <input
+                          aria-label="Đơn giá nhập VND"
+                          type="number"
+                          inputMode="numeric"
+                          min={0}
+                          placeholder="Giá nhập"
+                          value={line.unit_price}
+                          onChange={(e) => updateLine(line.key, { unit_price: e.target.value })}
+                          className="h-11 w-full rounded-md border border-border-strong bg-surface px-2.5 font-mono text-xs text-ink"
+                        />
+                      </div>
                     </div>
-                    <div className="sm:col-span-2">
-                      <input
-                        aria-label="Đơn giá nhập VND"
-                        type="number"
-                        min={0}
-                        placeholder="Giá nhập"
-                        value={line.unit_price}
-                        onChange={(e) => updateLine(line.key, { unit_price: e.target.value })}
-                        className="h-10 w-full rounded-md border border-border-strong bg-surface px-2.5 font-mono text-xs text-ink"
-                      />
-                    </div>
-                    <div className="flex items-center justify-end sm:col-span-1">
+                    <div className="flex items-center justify-between sm:col-span-1 sm:justify-end">
+                      <span className="font-mono text-xs font-semibold text-primary sm:hidden">
+                        Thành tiền: {formatVnd(lineTotalEst)}
+                      </span>
                       <button
                         type="button"
                         aria-label="Xóa dòng"
                         disabled={lines.length <= 1}
                         onClick={() => setLines((prev) => prev.filter((l) => l.key !== line.key))}
-                        className="rounded p-2 text-ink-muted hover:bg-danger-soft hover:text-danger disabled:opacity-30 cursor-pointer"
+                        className="rounded p-2.5 text-ink-muted hover:bg-danger-soft hover:text-danger disabled:opacity-30 cursor-pointer"
                       >
                         <Trash2 className="h-4 w-4" aria-hidden="true" />
                       </button>
@@ -644,6 +684,10 @@ export function ReceiptsPage() {
                 </div>
               );
             })}
+            <Button type="button" variant="outline" className="w-full sm:w-auto" onClick={addLine}>
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              Thêm dòng hàng nhập
+            </Button>
           </div>
 
           <div className="grid gap-4 rounded-md border border-border bg-surface-muted p-4 sm:grid-cols-3">
