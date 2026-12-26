@@ -13,7 +13,16 @@ export type Json =
   | { [key: string]: Json | undefined }
   | Json[];
 
-export type DocumentType = 'receive' | 'issue' | 'sale' | 'adjust' | 'reversal';
+export type DocumentType =
+  | 'receive'
+  | 'issue'
+  | 'sale'
+  | 'adjust'
+  | 'reversal'
+  | 'sale_return'
+  | 'supplier_return';
+export type CustomerGroup = 'retail' | 'wholesale' | 'cafe' | 'vip';
+export type CashbookEntryType = 'income' | 'expense';
 export type DocumentStatus = 'draft' | 'posted' | 'cancelled' | 'reversed';
 export type PaymentStatus = 'not_applicable' | 'unpaid' | 'partial' | 'paid';
 export type DiscountType = 'none' | 'fixed_vnd' | 'percent';
@@ -143,6 +152,7 @@ export interface Database {
           phone: string | null;
           address: string | null;
           note: string | null;
+          customer_group: CustomerGroup;
           is_active: boolean;
           created_by: string | null;
           created_at: string;
@@ -155,6 +165,7 @@ export interface Database {
           phone?: string | null;
           address?: string | null;
           note?: string | null;
+          customer_group?: CustomerGroup;
           is_active?: boolean;
           created_by?: string | null;
           created_at?: string;
@@ -166,6 +177,7 @@ export interface Database {
           phone?: string | null;
           address?: string | null;
           note?: string | null;
+          customer_group?: CustomerGroup;
           is_active?: boolean;
           updated_at?: string;
         };
@@ -266,6 +278,8 @@ export interface Database {
           unit_id: string;
           factor_to_base: string;
           selling_price: number | null;
+          wholesale_price: number | null;
+          cafe_price: number | null;
           is_purchase_unit: boolean;
           is_sales_unit: boolean;
           is_active: boolean;
@@ -277,6 +291,8 @@ export interface Database {
           unit_id: string;
           factor_to_base: string;
           selling_price?: number | null;
+          wholesale_price?: number | null;
+          cafe_price?: number | null;
           is_purchase_unit?: boolean;
           is_sales_unit?: boolean;
           is_active?: boolean;
@@ -284,6 +300,8 @@ export interface Database {
         Update: {
           factor_to_base?: string;
           selling_price?: number | null;
+          wholesale_price?: number | null;
+          cafe_price?: number | null;
           is_purchase_unit?: boolean;
           is_sales_unit?: boolean;
           is_active?: boolean;
@@ -309,6 +327,7 @@ export interface Database {
           reason: string | null;
           idempotency_key: string | null;
           reversed_document_id: string | null;
+          parent_document_id: string | null;
           created_by: string;
           posted_by: string | null;
           posted_at: string | null;
@@ -449,6 +468,9 @@ export interface Database {
           phone: string | null;
           address: string | null;
           receipt_footer: string;
+          bank_code: string | null;
+          bank_account_no: string | null;
+          bank_account_name: string | null;
           updated_at: string;
         };
         Insert: {
@@ -457,6 +479,9 @@ export interface Database {
           phone?: string | null;
           address?: string | null;
           receipt_footer?: string;
+          bank_code?: string | null;
+          bank_account_no?: string | null;
+          bank_account_name?: string | null;
           updated_at?: string;
         };
         Update: {
@@ -464,8 +489,47 @@ export interface Database {
           phone?: string | null;
           address?: string | null;
           receipt_footer?: string;
+          bank_code?: string | null;
+          bank_account_no?: string | null;
+          bank_account_name?: string | null;
           updated_at?: string;
         };
+        Relationships: [];
+      };
+      cashbook_entries: {
+        Row: {
+          id: string;
+          voucher_no: string;
+          entry_type: CashbookEntryType;
+          category: string;
+          payment_method: string;
+          amount: number;
+          occurred_at: string;
+          note: string | null;
+          idempotency_key: string;
+          created_by: string;
+          created_at: string;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      cash_shift_closures: {
+        Row: {
+          id: string;
+          shift_date: string;
+          opening_cash: number;
+          system_cash_in: number;
+          system_cash_out: number;
+          expected_cash: number;
+          actual_cash: number;
+          difference_amount: number;
+          note: string | null;
+          closed_by: string;
+          created_at: string;
+        };
+        Insert: never;
+        Update: never;
         Relationships: [];
       };
     };
@@ -533,6 +597,47 @@ export interface Database {
           p_is_active: boolean;
           p_phone?: string | null;
           p_cccd?: string | null;
+        };
+        Returns: Json;
+      };
+      create_sale_return: {
+        Args: {
+          p_source_document_id: string;
+          p_items: Json;
+          p_refund_method: string;
+          p_reason: string;
+          p_idempotency_key: string;
+        };
+        Returns: Json;
+      };
+      create_supplier_return: {
+        Args: {
+          p_supplier_id: string;
+          p_items: Json;
+          p_refund_method: string;
+          p_reason: string;
+          p_idempotency_key: string;
+          p_source_document_id?: string | null;
+        };
+        Returns: Json;
+      };
+      record_cashbook_entry: {
+        Args: {
+          p_entry_type: string;
+          p_category: string;
+          p_payment_method: string;
+          p_amount: number;
+          p_note: string;
+          p_idempotency_key: string;
+        };
+        Returns: Json;
+      };
+      close_cash_shift: {
+        Args: {
+          p_shift_date: string;
+          p_opening_cash: number;
+          p_actual_cash: number;
+          p_note?: string | null;
         };
         Returns: Json;
       };

@@ -85,6 +85,8 @@ export function ProductsPage() {
   const [convUnitId, setConvUnitId] = useState('');
   const [convFactor, setConvFactor] = useState('1');
   const [convPrice, setConvPrice] = useState('0');
+  const [convWholesalePrice, setConvWholesalePrice] = useState('');
+  const [convCafePrice, setConvCafePrice] = useState('');
   const [convIsPurchase, setConvIsPurchase] = useState(true);
   const [convIsSales, setConvIsSales] = useState(true);
   const [convError, setConvError] = useState<string | null>(null);
@@ -254,6 +256,11 @@ export function ProductsPage() {
       }
 
       const supabase = requireSupabase();
+      const wholesaleNum =
+        convIsSales && convWholesalePrice.trim() !== '' ? Math.max(0, Math.round(Number(convWholesalePrice))) : null;
+      const cafeNum =
+        convIsSales && convCafePrice.trim() !== '' ? Math.max(0, Math.round(Number(convCafePrice))) : null;
+
       const existing = convSku.conversions.find((c) => c.unit_id === parsed.data.unit_id);
       if (existing) {
         const { error } = await supabase
@@ -261,6 +268,8 @@ export function ProductsPage() {
           .update({
             factor_to_base: String(parsed.data.factor_to_base),
             selling_price: parsed.data.selling_price,
+            wholesale_price: wholesaleNum,
+            cafe_price: cafeNum,
             is_purchase_unit: parsed.data.is_purchase_unit,
             is_sales_unit: parsed.data.is_sales_unit,
             is_active: true,
@@ -273,6 +282,8 @@ export function ProductsPage() {
           unit_id: parsed.data.unit_id,
           factor_to_base: String(parsed.data.factor_to_base),
           selling_price: parsed.data.selling_price,
+          wholesale_price: wholesaleNum,
+          cafe_price: cafeNum,
           is_purchase_unit: parsed.data.is_purchase_unit,
           is_sales_unit: parsed.data.is_sales_unit,
         });
@@ -368,6 +379,8 @@ export function ProductsPage() {
     setConvUnitId(defaultUnit?.id ?? '');
     setConvFactor('100');
     setConvPrice('0');
+    setConvWholesalePrice('');
+    setConvCafePrice('');
     setConvIsPurchase(true);
     setConvIsSales(true);
     setConvError(null);
@@ -698,6 +711,8 @@ export function ProductsPage() {
                       setConvUnitId(c.unit_id);
                       setConvFactor(String(Number(c.factor_to_base)));
                       setConvPrice(c.selling_price != null ? String(c.selling_price) : '');
+                      setConvWholesalePrice(c.wholesale_price != null ? String(c.wholesale_price) : '');
+                      setConvCafePrice(c.cafe_price != null ? String(c.cafe_price) : '');
                       setConvIsPurchase(c.is_purchase_unit);
                       setConvIsSales(c.is_sales_unit);
                     }}
@@ -754,7 +769,7 @@ export function ProductsPage() {
                     2. Giá bán độc lập (VND)
                   </p>
                   <Input
-                    label="Giá bán cho 1 đơn vị đóng gói này"
+                    label="Giá bán lẻ mặc định (VND)"
                     type="number"
                     min={0}
                     disabled={!convIsSales}
@@ -762,6 +777,26 @@ export function ProductsPage() {
                     value={convPrice}
                     onChange={(e) => setConvPrice(e.target.value)}
                   />
+                  <div className="grid grid-cols-2 gap-2">
+                    <Input
+                      label="Giá khách sỉ / VIP"
+                      type="number"
+                      min={0}
+                      disabled={!convIsSales}
+                      placeholder="Bỏ trống = giá lẻ"
+                      value={convWholesalePrice}
+                      onChange={(e) => setConvWholesalePrice(e.target.value)}
+                    />
+                    <Input
+                      label="Giá quán cà phê"
+                      type="number"
+                      min={0}
+                      disabled={!convIsSales}
+                      placeholder="Bỏ trống = giá lẻ"
+                      value={convCafePrice}
+                      onChange={(e) => setConvCafePrice(e.target.value)}
+                    />
+                  </div>
                   <div className="space-y-2 pt-1">
                     <label className="flex items-center gap-2 text-xs text-ink">
                       <input

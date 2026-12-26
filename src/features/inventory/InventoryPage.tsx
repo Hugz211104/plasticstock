@@ -50,6 +50,8 @@ const MOVEMENT_LABELS: Record<string, { label: string; tone: 'success' | 'danger
   issue: { label: 'Xuất kho', tone: 'warning' },
   adjust: { label: 'Điều chỉnh', tone: 'neutral' },
   reversal: { label: 'Đảo phiếu', tone: 'danger' },
+  sale_return: { label: 'Khách trả hàng', tone: 'success' },
+  supplier_return: { label: 'Trả hàng NCC', tone: 'warning' },
 };
 
 const adjustSchema = z.object({

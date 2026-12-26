@@ -17,6 +17,7 @@ import { DataTable, type Column } from '@/components/common/DataTable';
 import { LoadingState } from '@/components/common/LoadingState';
 import { ErrorState } from '@/components/common/ErrorState';
 import { formatDateTime } from '@/utils/format';
+import { VIETQR_BANKS } from '@/utils/vietqr';
 import type { Database } from '@/types/database.types';
 
 type ProfileRow = Database['public']['Tables']['user_profiles']['Row'];
@@ -39,6 +40,9 @@ export function UsersPage() {
   const [storePhone, setStorePhone] = useState('');
   const [storeAddress, setStoreAddress] = useState('');
   const [receiptFooter, setReceiptFooter] = useState('');
+  const [bankCode, setBankCode] = useState('');
+  const [bankAccountNo, setBankAccountNo] = useState('');
+  const [bankAccountName, setBankAccountName] = useState('');
   const [storeLoaded, setStoreLoaded] = useState(false);
 
   const usersQuery = useQuery({
@@ -85,6 +89,9 @@ export function UsersPage() {
         setStorePhone(data.phone ?? '');
         setStoreAddress(data.address ?? '');
         setReceiptFooter(data.receipt_footer);
+        setBankCode(data.bank_code ?? '');
+        setBankAccountNo(data.bank_account_no ?? '');
+        setBankAccountName(data.bank_account_name ?? '');
         setStoreLoaded(true);
       }
       return data;
@@ -102,6 +109,9 @@ export function UsersPage() {
           phone: storePhone.trim() || null,
           address: storeAddress.trim() || null,
           receipt_footer: receiptFooter.trim() || 'Cảm ơn quý khách — Hẹn gặp lại!',
+          bank_code: bankCode.trim() || null,
+          bank_account_no: bankAccountNo.trim() || null,
+          bank_account_name: bankAccountName.trim() || null,
         })
         .eq('id', 1);
       if (error) throw error;
@@ -387,6 +397,32 @@ export function UsersPage() {
                 value={receiptFooter}
                 onChange={(e) => setReceiptFooter(e.target.value)}
               />
+              <div className="space-y-3 rounded-md border border-primary/25 bg-primary-soft/25 p-3.5">
+                <p className="text-xs font-semibold text-primary">
+                  Tài khoản ngân hàng VietQR (tự động tạo mã QR trên POS &amp; hóa đơn 80mm)
+                </p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Select
+                    label="Ngân hàng"
+                    value={bankCode}
+                    onChange={(e) => setBankCode(e.target.value)}
+                    placeholder="— Chọn ngân hàng —"
+                    options={VIETQR_BANKS.map((b) => ({ value: b.code, label: b.name }))}
+                  />
+                  <Input
+                    label="Số tài khoản"
+                    placeholder="0123456789"
+                    value={bankAccountNo}
+                    onChange={(e) => setBankAccountNo(e.target.value)}
+                  />
+                </div>
+                <Input
+                  label="Tên chủ tài khoản (không dấu)"
+                  placeholder="NGUYEN VAN A"
+                  value={bankAccountName}
+                  onChange={(e) => setBankAccountName(e.target.value)}
+                />
+              </div>
               <div className="pt-2">
                 <Button type="submit" isLoading={saveStoreMutation.isPending}>
                   Lưu thông tin cửa hàng

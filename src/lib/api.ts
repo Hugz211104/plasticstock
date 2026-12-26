@@ -42,7 +42,7 @@ export interface DraftLineInput {
 }
 
 export interface CreateAndPostDocumentInput {
-  doc_type: Exclude<DocumentType, 'reversal'>;
+  doc_type: Exclude<DocumentType, 'reversal' | 'sale_return' | 'supplier_return'>;
   supplier_id?: string | null;
   customer_id?: string | null;
   due_date?: string | null;
@@ -56,7 +56,7 @@ export interface CreateAndPostDocumentInput {
   } | null;
 }
 
-const DOC_PREFIX: Record<Exclude<DocumentType, 'reversal'>, 'PN' | 'PX' | 'BH' | 'KK'> = {
+const DOC_PREFIX: Record<Exclude<DocumentType, 'reversal' | 'sale_return' | 'supplier_return'>, 'PN' | 'PX' | 'BH' | 'KK'> = {
   receive: 'PN',
   issue: 'PX',
   sale: 'BH',

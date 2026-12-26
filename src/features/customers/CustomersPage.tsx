@@ -17,7 +17,21 @@ import { DataTable, type Column } from '@/components/common/DataTable';
 import { LoadingState } from '@/components/common/LoadingState';
 import { ErrorState } from '@/components/common/ErrorState';
 import { formatDateTime, formatVnd } from '@/utils/format';
-import type { Database } from '@/types/database.types';
+import type { CustomerGroup, Database } from '@/types/database.types';
+
+const CUSTOMER_GROUP_OPTIONS: { value: CustomerGroup; label: string }[] = [
+  { value: 'retail', label: 'Khách lẻ (Giá chuẩn)' },
+  { value: 'wholesale', label: 'Khách sỉ (Bảng giá sỉ)' },
+  { value: 'cafe', label: 'Quán cà phê / ăn uống (Giá quán)' },
+  { value: 'vip', label: 'Đại lý VIP (Bảng giá sỉ)' },
+];
+
+const CUSTOMER_GROUP_BADGE: Record<CustomerGroup, { label: string; tone: 'neutral' | 'primary' | 'info' | 'warning' }> = {
+  retail: { label: 'Khách lẻ', tone: 'neutral' },
+  wholesale: { label: 'Khách sỉ', tone: 'primary' },
+  cafe: { label: 'Quán CF/Ăn', tone: 'info' },
+  vip: { label: 'Đại lý VIP', tone: 'warning' },
+};
 
 type CustomerRow = Database['public']['Tables']['customers']['Row'];
 type DocRow = Database['public']['Tables']['stock_documents']['Row'];
@@ -48,6 +62,7 @@ export function CustomersPage() {
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
   const [note, setNote] = useState('');
+  const [customerGroup, setCustomerGroup] = useState<CustomerGroup>('retail');
   const [formError, setFormError] = useState<string | null>(null);
 
   const [payDoc, setPayDoc] = useState<DocRow | null>(null);
@@ -126,6 +141,7 @@ export function CustomersPage() {
         phone: parsed.data.phone || null,
         address: parsed.data.address || null,
         note: parsed.data.note || null,
+        customer_group: customerGroup,
       };
       if (editing) {
         const { error } = await supabase.from('customers').update(payload).eq('id', editing.id);
@@ -233,6 +249,7 @@ export function CustomersPage() {
     setPhone('');
     setAddress('');
     setNote('');
+    setCustomerGroup('retail');
     setFormError(null);
     setCustModalOpen(true);
   };
@@ -244,6 +261,7 @@ export function CustomersPage() {
     setPhone(c.phone ?? '');
     setAddress(c.address ?? '');
     setNote(c.note ?? '');
+    setCustomerGroup((c.customer_group ?? 'retail') as CustomerGroup);
     setFormError(null);
     setCustModalOpen(true);
   };
@@ -267,13 +285,19 @@ export function CustomersPage() {
     {
       key: 'name',
       header: 'Tên khách hàng',
-      render: (r) => (
-        <div>
-          <p className="font-medium text-ink">{r.name}</p>
-          {r.address && <p className="text-xs text-ink-muted">{r.address}</p>}
-          {r.note && <p className="text-[11px] text-primary">Ghi chú: {r.note}</p>}
-        </div>
-      ),
+      render: (r) => {
+        const grp = CUSTOMER_GROUP_BADGE[(r.customer_group ?? 'retail') as CustomerGroup];
+        return (
+          <div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <p className="font-medium text-ink">{r.name}</p>
+              <Badge tone={grp.tone}>{grp.label}</Badge>
+            </div>
+            {r.address && <p className="text-xs text-ink-muted">{r.address}</p>}
+            {r.note && <p className="text-[11px] text-primary">Ghi chú: {r.note}</p>}
+          </div>
+        );
+      },
     },
     {
       key: 'phone',
@@ -707,6 +731,12 @@ export function CustomersPage() {
             <Input label="Số điện thoại" placeholder="09xx xxx xxx" value={phone} onChange={(e) => setPhone(e.target.value)} />
           </div>
           <Input label="Tên khách hàng / Quán ăn / Tạp hóa" required placeholder="Tạp hóa Cô Ba..." value={name} onChange={(e) => setName(e.target.value)} />
+          <Select
+            label="Nhóm khách hàng (tự áp bảng giá trên POS)"
+            value={customerGroup}
+            onChange={(e) => setCustomerGroup(e.target.value as CustomerGroup)}
+            options={CUSTOMER_GROUP_OPTIONS}
+          />
           <Input label="Địa chỉ" value={address} onChange={(e) => setAddress(e.target.value)} />
           <Input label="Ghi chú / Hạn mức công nợ" placeholder="Thanh toán cuối tuần, hạn mức 5 triệu..." value={note} onChange={(e) => setNote(e.target.value)} />
           <div className="flex justify-end gap-2 pt-2">

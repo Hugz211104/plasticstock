@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Minus, Plus, Printer, ReceiptText, RotateCcw, Search, ShoppingCart, Trash2 } from 'lucide-react';
+import { Minus, Plus, Printer, QrCode, ReceiptText, RotateCcw, Search, ShoppingCart, Trash2, X } from 'lucide-react';
 import { createAndPostStockDocument, queryKeys, requireSupabase } from '@/lib/api';
 import { createIdempotencyKey } from '@/lib/idempotency';
 import { mapAppError } from '@/lib/errors';
@@ -15,7 +15,8 @@ import { Modal } from '@/components/ui/Modal';
 import { LoadingState } from '@/components/common/LoadingState';
 import { ErrorState } from '@/components/common/ErrorState';
 import { formatDateTime, formatQty, formatVnd } from '@/utils/format';
-import type { Database, DiscountType } from '@/types/database.types';
+import { buildVietQrUrl } from '@/utils/vietqr';
+import type { CustomerGroup, Database, DiscountType } from '@/types/database.types';
 import type { PosPrefillState } from '@/features/orders/OrdersPage';
 
 type DocRow = Database['public']['Tables']['stock_documents']['Row'];
@@ -25,6 +26,8 @@ interface PosSalesUnit {
   unit_name: string;
   factor_to_base: number;
   selling_price: number;
+  wholesale_price: number | null;
+  cafe_price: number | null;
 }
 
 interface PosSku {
@@ -37,7 +40,20 @@ interface PosSku {
   salesUnits: PosSalesUnit[];
 }
 
-const POS_CART_STORAGE_KEY = 'song_nguyen_pos_draft_v1';
+const POS_TABS_STORAGE_KEY = 'song_nguyen_pos_tabs_v2';
+
+const CUSTOMER_GROUP_LABEL: Record<CustomerGroup, string> = {
+  retail: 'Khách lẻ',
+  wholesale: 'Khách sỉ',
+  cafe: 'Quán cà phê / ăn uống',
+  vip: 'Đại lý VIP',
+};
+
+function resolveUnitPrice(unit: PosSalesUnit, group: CustomerGroup): number {
+  if (group === 'wholesale' || group === 'vip') return unit.wholesale_price ?? unit.selling_price;
+  if (group === 'cafe') return unit.cafe_price ?? unit.selling_price;
+  return unit.selling_price;
+}
 
 interface CartLine {
   key: string;
@@ -52,6 +68,34 @@ interface CartLine {
   allow_fractional: boolean;
   discount_type: DiscountType;
   discount_value: number;
+}
+
+interface PosTab {
+  id: string;
+  label: string;
+  cart: CartLine[];
+  customerId: string;
+  paymentMethod: 'cash' | 'bank_transfer';
+  cashReceivedInput: string;
+  paidInput: string;
+  isCredit: boolean;
+  note: string;
+  prefillSource: string | null;
+}
+
+function createEmptyTab(index: number): PosTab {
+  return {
+    id: `tab-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    label: `Đơn ${index}`,
+    cart: [],
+    customerId: '',
+    paymentMethod: 'cash',
+    cashReceivedInput: '',
+    paidInput: '',
+    isCredit: false,
+    note: '',
+    prefillSource: null,
+  };
 }
 
 interface ReceiptPreviewData {
@@ -93,39 +137,81 @@ export function PosPage() {
   const initialPrefill = (location.state as { prefill?: PosPrefillState } | null)?.prefill ?? null;
 
   const [search, setSearch] = useState('');
-  const [cart, setCart] = useState<CartLine[]>(() => {
+  const [tabs, setTabs] = useState<PosTab[]>(() => {
     try {
-      const raw = localStorage.getItem(POS_CART_STORAGE_KEY);
-      if (!raw) return [];
-      const parsed = JSON.parse(raw) as CartLine[];
-      return Array.isArray(parsed) ? parsed : [];
+      const raw = localStorage.getItem(POS_TABS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as PosTab[];
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
     } catch {
-      return [];
+      // Ignore storage read errors
     }
+    return [createEmptyTab(1)];
   });
-  const [prefillSource, setPrefillSource] = useState<string | null>(null);
-  const [customerId, setCustomerId] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<'cash' | 'bank_transfer'>('cash');
-  const [cashReceivedInput, setCashReceivedInput] = useState('');
-  const [paidInput, setPaidInput] = useState('');
-  const [isCredit, setIsCredit] = useState(false);
-  const [note, setNote] = useState('');
+  const [activeTabId, setActiveTabId] = useState<string>(() => tabs[0]?.id ?? '');
+  const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0]!;
+
+  const updateActiveTab = (updater: (tab: PosTab) => PosTab) => {
+    setTabs((prev) => prev.map((t) => (t.id === activeTab.id ? updater(t) : t)));
+  };
+
+  const cart = activeTab.cart;
+  const setCart = (updater: CartLine[] | ((prev: CartLine[]) => CartLine[])) => {
+    updateActiveTab((t) => ({
+      ...t,
+      cart: typeof updater === 'function' ? updater(t.cart) : updater,
+    }));
+  };
+  const customerId = activeTab.customerId;
+  const setCustomerId = (v: string) => updateActiveTab((t) => ({ ...t, customerId: v }));
+  const paymentMethod = activeTab.paymentMethod;
+  const setPaymentMethod = (v: 'cash' | 'bank_transfer') => updateActiveTab((t) => ({ ...t, paymentMethod: v }));
+  const cashReceivedInput = activeTab.cashReceivedInput;
+  const setCashReceivedInput = (v: string) => updateActiveTab((t) => ({ ...t, cashReceivedInput: v }));
+  const paidInput = activeTab.paidInput;
+  const setPaidInput = (v: string) => updateActiveTab((t) => ({ ...t, paidInput: v }));
+  const isCredit = activeTab.isCredit;
+  const setIsCredit = (v: boolean) => updateActiveTab((t) => ({ ...t, isCredit: v }));
+  const note = activeTab.note;
+  const setNote = (v: string) => updateActiveTab((t) => ({ ...t, note: v }));
+  const prefillSource = activeTab.prefillSource;
+  const setPrefillSource = (v: string | null) => updateActiveTab((t) => ({ ...t, prefillSource: v }));
+
+  const addNewTab = () => {
+    if (tabs.length >= 6) {
+      toast.info('Tối đa 6 hóa đơn chờ cùng lúc.');
+      return;
+    }
+    const next = createEmptyTab(tabs.length + 1);
+    setTabs((prev) => [...prev, next]);
+    setActiveTabId(next.id);
+  };
+
+  const closeTab = (tabId: string) => {
+    if (tabs.length <= 1) {
+      setTabs([createEmptyTab(1)]);
+      return;
+    }
+    const remaining = tabs.filter((t) => t.id !== tabId);
+    setTabs(remaining);
+    if (activeTab.id === tabId && remaining[0]) {
+      setActiveTabId(remaining[0].id);
+    }
+  };
+
   const [receipt, setReceipt] = useState<ReceiptPreviewData | null>(null);
   const [reverseDoc, setReverseDoc] = useState<DocRow | null>(null);
   const [reverseReason, setReverseReason] = useState('');
 
-  // Auto-save cart to localStorage so switching pages or refreshing never loses items
+  // Auto-save all POS tabs to localStorage so switching pages or refreshing never loses orders
   useEffect(() => {
     try {
-      if (cart.length === 0) {
-        localStorage.removeItem(POS_CART_STORAGE_KEY);
-      } else {
-        localStorage.setItem(POS_CART_STORAGE_KEY, JSON.stringify(cart));
-      }
+      localStorage.setItem(POS_TABS_STORAGE_KEY, JSON.stringify(tabs));
     } catch {
       // Ignore storage quota errors
     }
-  }, [cart]);
+  }, [tabs]);
 
   // F2 jumps to product search; F9 triggers checkout when cart is valid
   useEffect(() => {
@@ -159,7 +245,7 @@ export function PosPage() {
         supabase.from('sku_unit_conversions').select('*').eq('is_active', true).eq('is_sales_unit', true),
         supabase.from('units').select('id, name'),
         supabase.from('inventory_balances').select('sku_id, quantity_on_hand'),
-        supabase.from('customers').select('id, code, name, phone').eq('is_active', true).order('name'),
+        supabase.from('customers').select('id, code, name, phone, customer_group').eq('is_active', true).order('name'),
         supabase
           .from('stock_documents')
           .select('*')
@@ -190,6 +276,8 @@ export function PosPage() {
               unit_name: unitMap.get(c.unit_id) ?? '—',
               factor_to_base: Number(c.factor_to_base),
               selling_price: c.selling_price ?? 0,
+              wholesale_price: c.wholesale_price ?? null,
+              cafe_price: c.cafe_price ?? null,
             }))
             .sort((a, b) => a.factor_to_base - b.factor_to_base);
 
@@ -383,11 +471,38 @@ export function PosPage() {
     },
   });
 
+  const activeCustomerGroup: CustomerGroup = useMemo(() => {
+    if (!customerId) return 'retail';
+    const found = posDataQuery.data?.customers.find((c) => c.id === customerId);
+    return (found?.customer_group ?? 'retail') as CustomerGroup;
+  }, [customerId, posDataQuery.data?.customers]);
+
+  const handleSelectCustomer = (nextCustId: string) => {
+    const found = posDataQuery.data?.customers.find((c) => c.id === nextCustId);
+    const nextGroup = (found?.customer_group ?? 'retail') as CustomerGroup;
+    const skus = posDataQuery.data?.skus ?? [];
+    updateActiveTab((t) => ({
+      ...t,
+      customerId: nextCustId,
+      cart: t.cart.map((line) => {
+        const sku = skus.find((s) => s.id === line.sku_id);
+        const u = sku?.salesUnits.find((su) => su.unit_id === line.unit_id);
+        if (!u) return line;
+        return { ...line, unit_price: resolveUnitPrice(u, nextGroup) };
+      }),
+    }));
+  };
+
   const addToCart = (sku: PosSku, unit: PosSalesUnit) => {
+    const tierPrice = resolveUnitPrice(unit, activeCustomerGroup);
     setCart((prev) => {
       const existing = prev.find((l) => l.sku_id === sku.id && l.unit_id === unit.unit_id);
       if (existing) {
-        return prev.map((l) => (l.key === existing.key ? { ...l, quantity: Number((l.quantity + 1).toFixed(3)) } : l));
+        return prev.map((l) =>
+          l.key === existing.key
+            ? { ...l, unit_price: tierPrice, quantity: Number((l.quantity + 1).toFixed(3)) }
+            : l,
+        );
       }
       return [
         ...prev,
@@ -399,7 +514,7 @@ export function PosPage() {
           unit_id: unit.unit_id,
           unit_name: unit.unit_name,
           factor_to_base: unit.factor_to_base,
-          unit_price: unit.selling_price,
+          unit_price: tierPrice,
           quantity: 1,
           allow_fractional: sku.allow_fractional,
           discount_type: 'none',
@@ -476,6 +591,31 @@ export function PosPage() {
   const storePhone = posDataQuery.data?.store?.phone || '0934.783.971 - 0799.497.217';
   const storeAddress = posDataQuery.data?.store?.address || 'Số 1416, Đường 23/10, TP. Nha Trang, Khánh Hòa';
   const storeFooter = posDataQuery.data?.store?.receipt_footer || 'Cảm ơn quý khách đã ủng hộ Song Nguyên!';
+  const bankCode = posDataQuery.data?.store?.bank_code ?? null;
+  const bankAccountNo = posDataQuery.data?.store?.bank_account_no ?? null;
+  const bankAccountName = posDataQuery.data?.store?.bank_account_name ?? null;
+
+  const liveVietQrUrl =
+    paymentMethod === 'bank_transfer' && totals.total > 0
+      ? buildVietQrUrl({
+          bankCode,
+          accountNo: bankAccountNo,
+          accountName: bankAccountName,
+          amount: isCredit ? effectivePaidAmount : totals.total,
+          addInfo: `Thanh toan ${storeName.slice(0, 18)}`,
+        })
+      : null;
+
+  const receiptVietQrUrl =
+    receipt && receipt.total > 0
+      ? buildVietQrUrl({
+          bankCode,
+          accountNo: bankAccountNo,
+          accountName: bankAccountName,
+          amount: receipt.total - receipt.paid_amount > 0 ? receipt.total - receipt.paid_amount : receipt.total,
+          addInfo: `TT ${receipt.doc_number}`,
+        })
+      : null;
 
   return (
     <div className="space-y-5">
@@ -490,6 +630,63 @@ export function PosPage() {
             Xem Lịch sử đơn hàng
           </Button>
         </Link>
+      </div>
+
+      {/* Multi-tab parallel orders bar */}
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-border pb-2 print:hidden">
+        {tabs.map((tab) => {
+          const isCurrent = tab.id === activeTab.id;
+          return (
+            <div
+              key={tab.id}
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                isCurrent
+                  ? 'border-primary bg-primary text-white'
+                  : 'border-border-strong bg-surface text-ink hover:border-primary/50'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => setActiveTabId(tab.id)}
+                className="flex items-center gap-1.5 cursor-pointer"
+              >
+                <span>{tab.label}</span>
+                {tab.cart.length > 0 && (
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] ${
+                      isCurrent ? 'bg-white/20 text-white' : 'bg-primary-soft text-primary'
+                    }`}
+                  >
+                    {tab.cart.length}
+                  </span>
+                )}
+              </button>
+              {tabs.length > 1 && (
+                <button
+                  type="button"
+                  aria-label={`Đóng ${tab.label}`}
+                  onClick={() => closeTab(tab.id)}
+                  className={`rounded p-0.5 cursor-pointer ${
+                    isCurrent ? 'hover:bg-white/20' : 'text-ink-muted hover:text-danger'
+                  }`}
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          );
+        })}
+        <button
+          type="button"
+          onClick={addNewTab}
+          className="inline-flex items-center gap-1 rounded-md border border-dashed border-border-strong bg-surface-muted px-2.5 py-1.5 text-xs font-medium text-ink-muted hover:border-primary hover:text-primary cursor-pointer"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          Giữ thêm đơn
+        </button>
+        {activeCustomerGroup !== 'retail' && (
+          <Badge tone="info">Đang áp dụng: Bảng giá {CUSTOMER_GROUP_LABEL[activeCustomerGroup]}</Badge>
+        )}
       </div>
 
       {prefillSource && (
@@ -572,7 +769,9 @@ export function PosPage() {
                           className="rounded border border-border-strong bg-surface-muted px-2.5 py-1.5 text-left text-xs transition-colors hover:border-primary hover:bg-primary-soft disabled:opacity-40 cursor-pointer"
                         >
                           <span className="font-medium text-ink">{u.unit_name}</span>{' '}
-                          <span className="font-mono font-semibold text-primary">{formatVnd(u.selling_price)}</span>
+                          <span className="font-mono font-semibold text-primary">
+                            {formatVnd(resolveUnitPrice(u, activeCustomerGroup))}
+                          </span>
                         </button>
                       ))}
                     </div>
@@ -727,13 +926,14 @@ export function PosPage() {
                 </label>
                 <select
                   value={customerId}
-                  onChange={(e) => setCustomerId(e.target.value)}
+                  onChange={(e) => handleSelectCustomer(e.target.value)}
                   className="mt-1 h-10 w-full rounded-md border border-border-strong bg-surface px-2.5 text-xs text-ink"
                 >
                   <option value="">Khách lẻ (trả đủ ngay)</option>
                   {(posDataQuery.data?.customers ?? []).map((c) => (
                     <option key={c.id} value={c.id}>
-                      {c.code} — {c.name} {c.phone ? `(${c.phone})` : ''}
+                      {c.code} — {c.name} [{CUSTOMER_GROUP_LABEL[(c.customer_group ?? 'retail') as CustomerGroup]}]
+                      {c.phone ? ` · ${c.phone}` : ''}
                     </option>
                   ))}
                 </select>
@@ -785,6 +985,35 @@ export function PosPage() {
                   onChange={(e) => setPaidInput(e.target.value)}
                 />
               ) : (
+                paymentMethod === 'bank_transfer' && totals.total > 0 ? (
+                  <div className="rounded-md border border-primary/30 bg-primary-soft/40 p-2.5 text-center text-xs">
+                    {liveVietQrUrl ? (
+                      <div className="space-y-1.5">
+                        <p className="flex items-center justify-center gap-1 font-semibold text-primary">
+                          <QrCode className="h-3.5 w-3.5" />
+                          Quét VietQR chuyển khoản ({formatVnd(totals.total)})
+                        </p>
+                        <img
+                          src={liveVietQrUrl}
+                          alt="Mã VietQR chuyển khoản"
+                          className="mx-auto h-44 w-44 rounded border border-border bg-white object-contain p-1"
+                        />
+                        <p className="font-mono text-[11px] text-ink-muted">
+                          {bankCode} · {bankAccountNo} {bankAccountName ? `· ${bankAccountName}` : ''}
+                        </p>
+                      </div>
+                    ) : (
+                      <p className="text-ink-muted">
+                        Chưa cấu hình tài khoản ngân hàng VietQR.{' '}
+                        {isAdmin && (
+                          <Link to="/users" className="font-semibold text-primary underline">
+                            Cài đặt ngay →
+                          </Link>
+                        )}
+                      </p>
+                    )}
+                  </div>
+                ) : (
                 paymentMethod === 'cash' &&
                 totals.total > 0 && (
                   <div className="space-y-2 rounded-md border border-border bg-surface-muted/60 p-2.5">
@@ -824,7 +1053,7 @@ export function PosPage() {
                       </div>
                     )}
                   </div>
-                )
+                ))
               )}
 
               <div className="space-y-1 rounded-md border border-border bg-surface-muted p-3 text-xs">
@@ -985,6 +1214,15 @@ export function PosPage() {
               </div>
             )}
           </div>
+          {receiptVietQrUrl && (
+            <div className="mt-2 border-t border-dashed border-black pt-2 text-center">
+              <p className="text-[10px] font-bold">QUÉT MÃ VIETQR CHUYỂN KHOẢN</p>
+              <img src={receiptVietQrUrl} alt="VietQR" className="mx-auto mt-1 h-36 w-36 object-contain" />
+              <p className="text-[9px]">
+                {bankCode} · {bankAccountNo}
+              </p>
+            </div>
+          )}
           <p className="mt-3 text-center text-[10px]">{storeFooter}</p>
         </div>
       )}
@@ -1062,7 +1300,16 @@ export function PosPage() {
                     </div>
                   )}
                 </div>
-                <p className="mt-3 text-center text-[10px]">{storeFooter}</p>
+                {receiptVietQrUrl && (
+            <div className="mt-2 border-t border-dashed border-black pt-2 text-center">
+              <p className="text-[10px] font-bold">QUÉT MÃ VIETQR CHUYỂN KHOẢN</p>
+              <img src={receiptVietQrUrl} alt="VietQR" className="mx-auto mt-1 h-36 w-36 object-contain" />
+              <p className="text-[9px]">
+                {bankCode} · {bankAccountNo}
+              </p>
+            </div>
+          )}
+          <p className="mt-3 text-center text-[10px]">{storeFooter}</p>
               </div>
               <div className="flex justify-end gap-2">
                 <Button variant="outline" onClick={() => setReceipt(null)}>

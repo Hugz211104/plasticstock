@@ -1,14 +1,16 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
-import { Eye, Pencil, Phone, Plus, Search } from 'lucide-react';
+import { Eye, Pencil, Phone, Plus, Search, Undo2 } from 'lucide-react';
 import { requireSupabase, queryKeys } from '@/lib/api';
+import { createIdempotencyKey } from '@/lib/idempotency';
 import { mapAppError } from '@/lib/errors';
 import { useAuth } from '@/hooks/useAuth';
 import { useToast } from '@/hooks/useToast';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
+import { Select } from '@/components/ui/Select';
 import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
 import { DataTable, type Column } from '@/components/common/DataTable';
@@ -35,6 +37,13 @@ export function SuppliersPage() {
 
   const [search, setSearch] = useState('');
   const [detailSupplier, setDetailSupplier] = useState<SupplierRow | null>(null);
+  const [returnSupplier, setReturnSupplier] = useState<SupplierRow | null>(null);
+  const [retSkuId, setRetSkuId] = useState('');
+  const [retUnitId, setRetUnitId] = useState('');
+  const [retQty, setRetQty] = useState('1');
+  const [retUnitPrice, setRetUnitPrice] = useState('');
+  const [retRefundMethod, setRetRefundMethod] = useState<'debt_offset' | 'cash' | 'bank_transfer'>('debt_offset');
+  const [retReason, setRetReason] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<SupplierRow | null>(null);
   const [code, setCode] = useState('');
@@ -124,6 +133,66 @@ export function SuppliersPage() {
         skus: Array.from(skuFreq.values()).sort((a, b) => b.times - a.times),
         payments: payRes.data ?? [],
       };
+    },
+  });
+
+  const returnCatalogQuery = useQuery({
+    queryKey: ['supplier-return-catalog'],
+    enabled: Boolean(returnSupplier),
+    queryFn: async () => {
+      const supabase = requireSupabase();
+      const [skuRes, convRes, unitRes] = await Promise.all([
+        supabase.from('product_skus').select('id, sku_code, name, base_unit_id').eq('is_active', true).order('sku_code'),
+        supabase.from('sku_unit_conversions').select('sku_id, unit_id, factor_to_base').eq('is_active', true),
+        supabase.from('units').select('id, name'),
+      ]);
+      if (skuRes.error) throw skuRes.error;
+      if (convRes.error) throw convRes.error;
+      if (unitRes.error) throw unitRes.error;
+      const unitMap = new Map(unitRes.data.map((u) => [u.id, u.name]));
+      return { skus: skuRes.data, conversions: convRes.data, unitMap };
+    },
+  });
+
+  const supplierReturnMutation = useMutation({
+    mutationFn: async () => {
+      if (!returnSupplier) return;
+      if (!retSkuId || !retUnitId) throw new Error('Vui lòng chọn sản phẩm và đơn vị trả.');
+      const qty = Number(retQty);
+      if (!Number.isFinite(qty) || qty <= 0) throw new Error('Số lượng trả NCC phải lớn hơn 0.');
+      if (retReason.trim().length < 2) throw new Error('Vui lòng nhập lý do trả hàng về NCC.');
+      const supabase = requireSupabase();
+      const { error } = await supabase.rpc('create_supplier_return', {
+        p_supplier_id: returnSupplier.id,
+        p_items: [
+          {
+            sku_id: retSkuId,
+            unit_id: retUnitId,
+            quantity: qty,
+            unit_price: retUnitPrice ? Math.max(0, Math.round(Number(retUnitPrice))) : 0,
+          },
+        ],
+        p_refund_method: retRefundMethod,
+        p_reason: retReason.trim(),
+        p_idempotency_key: createIdempotencyKey(),
+      });
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.suppliers });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.inventoryBalances });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.dashboard });
+      toast.success('Đã lập phiếu trả hàng nhà cung cấp, trừ tồn kho và ghi sổ bất biến.');
+      setReturnSupplier(null);
+      setRetSkuId('');
+      setRetUnitId('');
+      setRetQty('1');
+      setRetUnitPrice('');
+      setRetReason('');
+    },
+    onError: (err) => {
+      const msg = err instanceof Error && !('code' in err) ? err.message : mapAppError(err).userMessage;
+      toast.error(msg);
     },
   });
 
@@ -279,10 +348,26 @@ export function SuppliersPage() {
       header: 'Thao tác',
       align: 'right',
       render: (r) => (
-        <div className="flex justify-end gap-1">
+        <div className="flex flex-wrap justify-end gap-1">
           <Button size="sm" variant="outline" onClick={() => setDetailSupplier(r)}>
             <Eye className="h-3.5 w-3.5" aria-hidden="true" />
             Chi tiết
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setReturnSupplier(r);
+              setRetSkuId('');
+              setRetUnitId('');
+              setRetQty('1');
+              setRetUnitPrice('');
+              setRetRefundMethod('debt_offset');
+              setRetReason('');
+            }}
+          >
+            <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+            Trả hàng
           </Button>
           <Button size="sm" variant="ghost" onClick={() => openEdit(r)}>
             <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
@@ -470,6 +555,106 @@ export function SuppliersPage() {
               </div>
             )}
           </div>
+        )}
+      </Modal>
+
+      {/* Supplier Return Modal */}
+      <Modal
+        open={Boolean(returnSupplier)}
+        onClose={() => setReturnSupplier(null)}
+        title={returnSupplier ? `Trả hàng về NCC — ${returnSupplier.name}` : 'Trả hàng nhà cung cấp'}
+        description="Xuất trả hàng lỗi/sai quy cách về NCC, tự động trừ tồn kho theo giá vốn bình quân (WAC)."
+      >
+        {returnSupplier && (
+          <form
+            className="space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              supplierReturnMutation.mutate();
+            }}
+          >
+            <Select
+              label="Sản phẩm cần trả"
+              required
+              placeholder="— Chọn sản phẩm —"
+              value={retSkuId}
+              onChange={(e) => {
+                const nextSkuId = e.target.value;
+                setRetSkuId(nextSkuId);
+                const sku = returnCatalogQuery.data?.skus.find((s) => s.id === nextSkuId);
+                setRetUnitId(sku?.base_unit_id ?? '');
+              }}
+              options={(returnCatalogQuery.data?.skus ?? []).map((s) => ({
+                value: s.id,
+                label: `${s.sku_code} — ${s.name}`,
+              }))}
+            />
+            <div className="grid gap-3 sm:grid-cols-3">
+              <Select
+                label="Đơn vị trả"
+                required
+                value={retUnitId}
+                onChange={(e) => setRetUnitId(e.target.value)}
+                options={(() => {
+                  if (!retSkuId || !returnCatalogQuery.data) return [];
+                  const sku = returnCatalogQuery.data.skus.find((s) => s.id === retSkuId);
+                  const convs = returnCatalogQuery.data.conversions.filter((c) => c.sku_id === retSkuId);
+                  const unitIds = new Set<string>([
+                    ...(sku ? [sku.base_unit_id] : []),
+                    ...convs.map((c) => c.unit_id),
+                  ]);
+                  return Array.from(unitIds).map((uid) => ({
+                    value: uid,
+                    label: returnCatalogQuery.data?.unitMap.get(uid) ?? '—',
+                  }));
+                })()}
+              />
+              <Input
+                label="Số lượng trả"
+                type="number"
+                step="any"
+                min={0.001}
+                required
+                value={retQty}
+                onChange={(e) => setRetQty(e.target.value)}
+              />
+              <Input
+                label="Đơn giá trả (để trống = WAC)"
+                type="number"
+                min={0}
+                placeholder="Tự tính theo vốn"
+                value={retUnitPrice}
+                onChange={(e) => setRetUnitPrice(e.target.value)}
+              />
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Select
+                label="Xử lý thanh toán"
+                value={retRefundMethod}
+                onChange={(e) => setRetRefundMethod(e.target.value as 'debt_offset' | 'cash' | 'bank_transfer')}
+                options={[
+                  { value: 'debt_offset', label: 'Trừ vào công nợ phải trả NCC' },
+                  { value: 'cash', label: 'NCC hoàn tiền mặt ngay' },
+                  { value: 'bank_transfer', label: 'NCC hoàn chuyển khoản' },
+                ]}
+              />
+              <Input
+                label="Lý do trả hàng NCC"
+                required
+                placeholder="Hàng móp méo, giao sai dung tích..."
+                value={retReason}
+                onChange={(e) => setRetReason(e.target.value)}
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="outline" onClick={() => setReturnSupplier(null)}>
+                Hủy
+              </Button>
+              <Button type="submit" isLoading={supplierReturnMutation.isPending}>
+                Xác nhận trả hàng NCC
+              </Button>
+            </div>
+          </form>
         )}
       </Modal>
 

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Banknote, CopyPlus, Eye, Printer, RotateCcw, Search } from 'lucide-react';
+import { Banknote, CopyPlus, Eye, Printer, RotateCcw, Search, Undo2 } from 'lucide-react';
 import { queryKeys, requireSupabase } from '@/lib/api';
 import { createIdempotencyKey } from '@/lib/idempotency';
 import { mapAppError } from '@/lib/errors';
@@ -59,6 +59,13 @@ export function OrdersPage() {
   const [reverseDoc, setReverseDoc] = useState<DocRow | null>(null);
   const [reverseReason, setReverseReason] = useState('');
   const [reopenOnPos, setReopenOnPos] = useState(true);
+
+  // Partial Customer Return modal state
+  const [returnDoc, setReturnDoc] = useState<DocRow | null>(null);
+  const [returnItems, setReturnItems] = useState<DocItemRow[]>([]);
+  const [returnQtys, setReturnQtys] = useState<Record<string, string>>({});
+  const [returnRefundMethod, setReturnRefundMethod] = useState<'cash' | 'bank_transfer' | 'debt_offset'>('cash');
+  const [returnReason, setReturnReason] = useState('');
 
   const ordersQuery = useQuery({
     queryKey: ['orders-history', dateRange],
@@ -121,6 +128,61 @@ export function OrdersPage() {
         .eq('document_id', detailDoc.id);
       if (error) throw error;
       return data;
+    },
+  });
+
+  const openPartialReturn = async (doc: DocRow) => {
+    try {
+      const supabase = requireSupabase();
+      const { data: items, error } = await supabase
+        .from('stock_document_items')
+        .select('*')
+        .eq('document_id', doc.id);
+      if (error) throw error;
+      setReturnItems(items ?? []);
+      setReturnQtys(Object.fromEntries((items ?? []).map((it) => [it.id, '0'])));
+      setReturnRefundMethod(doc.customer_id && doc.payment_status !== 'paid' ? 'debt_offset' : 'cash');
+      setReturnReason('');
+      setReturnDoc(doc);
+    } catch (err) {
+      toast.error(mapAppError(err).userMessage);
+    }
+  };
+
+  const partialReturnMutation = useMutation({
+    mutationFn: async () => {
+      if (!returnDoc) return;
+      const selected = returnItems
+        .map((it) => ({ source_item_id: it.id, quantity: Number(returnQtys[it.id] || '0') }))
+        .filter((x) => Number.isFinite(x.quantity) && x.quantity > 0);
+      if (selected.length === 0) {
+        throw new Error('Vui lòng nhập số lượng trả lớn hơn 0 cho ít nhất một sản phẩm.');
+      }
+      if (returnReason.trim().length < 2) {
+        throw new Error('Vui lòng nhập lý do khách trả hàng.');
+      }
+      const supabase = requireSupabase();
+      const { error } = await supabase.rpc('create_sale_return', {
+        p_source_document_id: returnDoc.id,
+        p_items: selected,
+        p_refund_method: returnRefundMethod,
+        p_reason: returnReason.trim(),
+        p_idempotency_key: createIdempotencyKey(),
+      });
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['orders-history'] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.inventoryBalances });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.customers });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.dashboard });
+      toast.success('Đã lập phiếu trả hàng một phần, hoàn tồn kho và ghi sổ bất biến.');
+      setReturnDoc(null);
+      setReturnItems([]);
+    },
+    onError: (err) => {
+      const msg = err instanceof Error && !('code' in err) ? err.message : mapAppError(err).userMessage;
+      toast.error(msg);
     },
   });
 
@@ -349,6 +411,12 @@ export function OrdersPage() {
               >
                 <Banknote className="h-3.5 w-3.5" aria-hidden="true" />
                 Thu nợ
+              </Button>
+            )}
+            {r.status === 'posted' && (
+              <Button size="sm" variant="outline" onClick={() => void openPartialReturn(r)} title="Khách trả lại một phần hàng của đơn này">
+                <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                Trả hàng lẻ
               </Button>
             )}
             <Button size="sm" variant="ghost" onClick={() => void handleCopyToPos(r)} title="Nạp các món của đơn này lên giỏ POS">
@@ -683,6 +751,92 @@ export function OrdersPage() {
                 </Button>
                 <Button type="submit" isLoading={collectPaymentMutation.isPending}>
                   Xác nhận thu tiền
+                </Button>
+              </div>
+            </form>
+          )}
+        </Modal>
+
+        {/* Partial Customer Return Modal */}
+        <Modal
+          open={Boolean(returnDoc)}
+          onClose={() => setReturnDoc(null)}
+          title={returnDoc ? `Trả hàng một phần — Đơn ${returnDoc.doc_number}` : 'Trả hàng một phần'}
+          description="Chỉ trả lại số lượng khách mang về, tự động cộng lại tồn kho và hoàn tiền / trừ công nợ."
+          size="lg"
+        >
+          {returnDoc && (
+            <form
+              className="space-y-4"
+              onSubmit={(e) => {
+                e.preventDefault();
+                partialReturnMutation.mutate();
+              }}
+            >
+              <div className="max-h-60 overflow-y-auto rounded-md border border-border">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-border bg-surface-muted text-ink-muted">
+                    <tr>
+                      <th className="px-3 py-2">Sản phẩm</th>
+                      <th className="px-3 py-2 text-right">Đã mua</th>
+                      <th className="px-3 py-2 text-right">Đơn giá</th>
+                      <th className="px-3 py-2 text-right">SL trả lại</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {returnItems.map((it) => (
+                      <tr key={it.id}>
+                        <td className="px-3 py-2">
+                          <p className="font-medium text-ink">{it.product_name_snapshot ?? '—'}</p>
+                          <p className="font-mono text-[11px] text-ink-muted">
+                            {it.sku_code_snapshot} · {it.unit_name_snapshot}
+                          </p>
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono">{formatQty(Number(it.entered_quantity))}</td>
+                        <td className="px-3 py-2 text-right font-mono">{formatVnd(it.unit_price_snapshot ?? 0)}</td>
+                        <td className="px-3 py-2 text-right">
+                          <input
+                            type="number"
+                            min={0}
+                            max={Number(it.entered_quantity)}
+                            step="any"
+                            value={returnQtys[it.id] ?? '0'}
+                            onChange={(e) => setReturnQtys((prev) => ({ ...prev, [it.id]: e.target.value }))}
+                            className="h-8 w-20 rounded border border-border-strong bg-surface px-2 text-right font-mono text-xs"
+                          />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Select
+                  label="Phương thức hoàn tiền"
+                  value={returnRefundMethod}
+                  onChange={(e) => setReturnRefundMethod(e.target.value as 'cash' | 'bank_transfer' | 'debt_offset')}
+                  options={[
+                    { value: 'cash', label: 'Hoàn tiền mặt ngay' },
+                    { value: 'bank_transfer', label: 'Hoàn chuyển khoản' },
+                    ...(returnDoc.customer_id ? [{ value: 'debt_offset', label: 'Trừ vào công nợ khách' }] : []),
+                  ]}
+                />
+                <Input
+                  label="Lý do trả hàng"
+                  required
+                  placeholder="Khách mua dư 1 thùng, hàng móp..."
+                  value={returnReason}
+                  onChange={(e) => setReturnReason(e.target.value)}
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <Button variant="outline" onClick={() => setReturnDoc(null)}>
+                  Hủy
+                </Button>
+                <Button type="submit" isLoading={partialReturnMutation.isPending}>
+                  Xác nhận trả hàng &amp; Hoàn kho
                 </Button>
               </div>
             </form>

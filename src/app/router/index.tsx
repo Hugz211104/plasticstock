@@ -11,6 +11,7 @@ import { ProductsPage } from '@/features/products/ProductsPage';
 import { CategoriesPage } from '@/features/categories/CategoriesPage';
 import { SuppliersPage } from '@/features/suppliers/SuppliersPage';
 import { CustomersPage } from '@/features/customers/CustomersPage';
+import { CashbookPage } from '@/features/cashbook/CashbookPage';
 import { PosPage } from '@/features/pos/PosPage';
 import { OrdersPage } from '@/features/orders/OrdersPage';
 import { InventoryPage } from '@/features/inventory/InventoryPage';
@@ -144,6 +145,14 @@ export function AppRoutes() {
           element={
             <RoleGuard allowed={['ADMIN', 'SALES']}>
               <CustomersPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="cashbook"
+          element={
+            <RoleGuard allowed={['ADMIN', 'SALES']}>
+              <CashbookPage />
             </RoleGuard>
           }
         />

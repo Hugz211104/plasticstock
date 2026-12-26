@@ -12,6 +12,7 @@ import {
   UserCheck,
   UserPlus,
   Users,
+  Wallet,
   type LucideIcon,
 } from 'lucide-react';
 import type { UserRole } from '@/types/auth';
@@ -37,6 +38,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { to: '/pos', label: 'Bán hàng POS', icon: ShoppingCart, section: 'sales', allowedRoles: ['ADMIN', 'SALES'] },
   { to: '/orders', label: 'Lịch sử đơn hàng', icon: ReceiptText, section: 'sales', allowedRoles: ['ADMIN', 'SALES'] },
   { to: '/customers', label: 'Khách hàng & Công nợ', icon: UserCheck, section: 'sales', allowedRoles: ['ADMIN', 'SALES'] },
+  { to: '/cashbook', label: 'Sổ quỹ & Chốt két', icon: Wallet, section: 'sales', allowedRoles: ['ADMIN', 'SALES'] },
   { to: '/products', label: 'Sản phẩm & Bảng giá', icon: Package, section: 'catalog', allowedRoles: ['ADMIN', 'SALES', 'WAREHOUSE'] },
   { to: '/categories', label: 'Danh mục hàng', icon: FolderTree, section: 'catalog', allowedRoles: ['ADMIN', 'WAREHOUSE'] },
   { to: '/suppliers', label: 'Nhà cung cấp', icon: Truck, section: 'catalog', allowedRoles: ['ADMIN', 'WAREHOUSE'] },
