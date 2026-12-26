@@ -1,6 +1,7 @@
 import { useState } from 'react';
+import { Link } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Pencil, ShieldCheck } from 'lucide-react';
+import { Pencil, ShieldCheck, UserPlus } from 'lucide-react';
 import { queryKeys, requireSupabase } from '@/lib/api';
 import { mapAppError } from '@/lib/errors';
 import { useAuth } from '@/hooks/useAuth';
@@ -228,12 +229,20 @@ export function UsersPage() {
 
   return (
     <div className="space-y-5">
-      <div>
-        <p className="font-mono text-[11px] uppercase tracking-widest text-ink-muted">Quản trị hệ thống</p>
-        <h1 className="mt-1 text-2xl font-semibold tracking-tight text-ink">Nhân sự & Nhật ký kiểm toán</h1>
-        <p className="mt-1 text-sm text-ink-muted">
-          Phân quyền 3 nhóm tài khoản tại tầng PostgreSQL RLS/RPC và theo dõi lịch sử thao tác bất biến.
-        </p>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="font-mono text-[11px] uppercase tracking-widest text-ink-muted">Quản trị hệ thống</p>
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-ink">Nhân sự &amp; Nhật ký kiểm toán</h1>
+          <p className="mt-1 text-sm text-ink-muted">
+            Phân quyền 3 nhóm tài khoản tại tầng PostgreSQL RLS/RPC và theo dõi lịch sử thao tác bất biến.
+          </p>
+        </div>
+        <Link to="/users/create">
+          <Button>
+            <UserPlus className="h-4 w-4" aria-hidden="true" />
+            Tạo tài khoản nhân viên
+          </Button>
+        </Link>
       </div>
 
       {/* Role matrix summary */}
@@ -282,7 +291,7 @@ export function UsersPage() {
       {tab === 'users' ? (
         <Card padding="sm">
           <div className="mb-3 rounded-md border border-border bg-surface-muted px-3.5 py-2.5 text-xs text-ink-muted">
-            Để cấp tài khoản đăng nhập mới, Quản trị viên tạo email/mật khẩu trong <strong>Supabase Auth Dashboard</strong> (hồ sơ nhân sự sẽ được tự động khởi tạo), sau đó gán vai trò tại đây.
+            Bấm <strong>Tạo tài khoản nhân viên</strong> ở góc trên để cấp tài khoản mới trực tiếp (tự động kích hoạt, không cần xác nhận email), hoặc bấm <strong>Phân quyền</strong> trên từng dòng để đổi vai trò / khóa tài khoản.
           </div>
           {usersQuery.isLoading ? (
             <LoadingState label="Đang tải danh sách tài khoản..." />

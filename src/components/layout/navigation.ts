@@ -9,6 +9,7 @@ import {
   ShoppingCart,
   Truck,
   UserCheck,
+  UserPlus,
   Users,
   type LucideIcon,
 } from 'lucide-react';
@@ -42,4 +43,5 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { to: '/issues', label: 'Phiếu xuất kho', icon: ArrowUpFromLine, section: 'warehouse', allowedRoles: ['ADMIN', 'WAREHOUSE'] },
   { to: '/reports', label: 'Báo cáo lãi lỗ', icon: BarChart3, section: 'admin', allowedRoles: ['ADMIN'] },
   { to: '/users', label: 'Nhân sự & Kiểm toán', icon: Users, section: 'admin', allowedRoles: ['ADMIN'] },
+  { to: '/users/create', label: 'Tạo tài khoản nhân viên', icon: UserPlus, section: 'admin', allowedRoles: ['ADMIN'] },
 ];

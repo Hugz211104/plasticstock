@@ -17,6 +17,7 @@ import { ReceiptsPage } from '@/features/receipts/ReceiptsPage';
 import { IssuesPage } from '@/features/issues/IssuesPage';
 import { ReportsPage } from '@/features/reports/ReportsPage';
 import { UsersPage } from '@/features/users/UsersPage';
+import { CreateUserPage } from '@/features/users/CreateUserPage';
 
 const DashboardPage = lazy(() =>
   import('@/features/dashboard/DashboardPage').then((m) => ({ default: m.DashboardPage })),
@@ -184,6 +185,14 @@ export function AppRoutes() {
           element={
             <RoleGuard allowed={['ADMIN']}>
               <UsersPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="users/create"
+          element={
+            <RoleGuard allowed={['ADMIN']}>
+              <CreateUserPage />
             </RoleGuard>
           }
         />
