@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
-import { CheckCircle2, ClipboardCheck, Scale, Search } from 'lucide-react';
+import { CheckCircle2, ClipboardCheck, History, Scale, Search } from 'lucide-react';
 import { createAndPostStockDocument, queryKeys, requireSupabase } from '@/lib/api';
 import { mapAppError } from '@/lib/errors';
 import { useAuth } from '@/hooks/useAuth';
@@ -69,6 +69,7 @@ export function InventoryPage() {
   const [search, setSearch] = useState('');
   const [onlyLowStock, setOnlyLowStock] = useState(false);
   const [adjustOpen, setAdjustOpen] = useState(false);
+  const [historySku, setHistorySku] = useState<InventoryRow | null>(null);
 
   // Adjust form state
   const [adjMode, setAdjMode] = useState<'count' | 'delta'>('count');
@@ -143,6 +144,44 @@ export function InventoryPage() {
           balance_after: Number(row.balance_after),
           unit_cost_snapshot: Number(row.unit_cost_snapshot),
           value_delta: row.value_delta,
+          created_at: row.created_at,
+        };
+      });
+    },
+  });
+
+  const skuHistoryQuery = useQuery({
+    queryKey: ['sku-ledger-history', historySku?.sku_id],
+    enabled: Boolean(historySku && canManageWarehouse),
+    queryFn: async () => {
+      if (!historySku) return [];
+      const supabase = requireSupabase();
+      const { data: ledRows, error } = await supabase
+        .from('inventory_ledger')
+        .select('*')
+        .eq('sku_id', historySku.sku_id)
+        .order('id', { ascending: false })
+        .limit(100);
+      if (error) throw error;
+
+      const docIds = Array.from(new Set(ledRows.map((l) => l.document_id)));
+      const docsRes =
+        docIds.length > 0
+          ? await supabase.from('stock_documents').select('id, doc_number, reason, note').in('id', docIds)
+          : { data: [], error: null };
+      if (docsRes.error) throw docsRes.error;
+
+      const docMap = new Map((docsRes.data ?? []).map((d) => [d.id, d]));
+      return ledRows.map((row) => {
+        const doc = docMap.get(row.document_id);
+        return {
+          id: row.id,
+          movement_type: row.movement_type,
+          quantity_delta: Number(row.quantity_delta),
+          balance_after: Number(row.balance_after),
+          value_delta: row.value_delta,
+          doc_number: doc?.doc_number ?? '—',
+          reason: doc?.reason || doc?.note || '—',
           created_at: row.created_at,
         };
       });
@@ -332,10 +371,16 @@ export function InventoryPage() {
             header: 'Kiểm kho',
             align: 'right',
             render: (r: InventoryRow) => (
-              <Button size="sm" variant="outline" onClick={() => openQuickCount(r)}>
-                <Scale className="h-3.5 w-3.5" aria-hidden="true" />
-                Kiểm nhanh
-              </Button>
+              <div className="flex justify-end gap-1">
+                <Button size="sm" variant="ghost" onClick={() => setHistorySku(r)} title="Xem lịch sử nhập/xuất của mã này">
+                  <History className="h-3.5 w-3.5" aria-hidden="true" />
+                  Thẻ kho
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => openQuickCount(r)}>
+                  <Scale className="h-3.5 w-3.5" aria-hidden="true" />
+                  Kiểm nhanh
+                </Button>
+              </div>
             ),
           },
         ] as Column<InventoryRow>[])
@@ -528,6 +573,64 @@ export function InventoryPage() {
           )}
         </Card>
       )}
+
+      {/* Per-SKU Immutable Stock Card / History Modal */}
+      <Modal
+        open={Boolean(historySku)}
+        onClose={() => setHistorySku(null)}
+        title={historySku ? `Thẻ kho chi tiết — ${historySku.sku_code}` : 'Thẻ kho'}
+        description={
+          historySku
+            ? `${historySku.name} · Tồn hiện tại: ${formatQty(historySku.quantity_on_hand)} ${historySku.base_unit_name} (Lịch sử bất biến, không ghi đè).`
+            : undefined
+        }
+        size="xl"
+      >
+        {skuHistoryQuery.isLoading ? (
+          <LoadingState label="Đang tải lịch sử nhập/xuất của mã hàng..." />
+        ) : (skuHistoryQuery.data?.length ?? 0) === 0 ? (
+          <p className="py-6 text-center text-xs text-ink-muted">Chưa có biến động kho nào cho mã hàng này.</p>
+        ) : (
+          <div className="overflow-x-auto rounded-md border border-border">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-border bg-surface-muted text-ink-muted">
+                <tr>
+                  <th className="px-3 py-2">Thời gian</th>
+                  <th className="px-3 py-2">Chứng từ</th>
+                  <th className="px-3 py-2">Loại</th>
+                  <th className="px-3 py-2 text-right">Biến động</th>
+                  <th className="px-3 py-2 text-right">Tồn sau GD</th>
+                  <th className="px-3 py-2">Nguyên nhân / Lý do</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {(skuHistoryQuery.data ?? []).map((row) => {
+                  const meta = MOVEMENT_LABELS[row.movement_type] ?? { label: row.movement_type, tone: 'neutral' as const };
+                  return (
+                    <tr key={row.id}>
+                      <td className="px-3 py-2 font-mono text-ink-muted">{formatDateTime(row.created_at)}</td>
+                      <td className="px-3 py-2 font-mono font-semibold text-ink">{row.doc_number}</td>
+                      <td className="px-3 py-2">
+                        <Badge tone={meta.tone}>{meta.label}</Badge>
+                      </td>
+                      <td
+                        className={`px-3 py-2 text-right font-mono font-semibold ${
+                          row.quantity_delta > 0 ? 'text-success' : 'text-danger'
+                        }`}
+                      >
+                        {row.quantity_delta > 0 ? '+' : ''}
+                        {formatQty(row.quantity_delta)}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono">{formatQty(row.balance_after)}</td>
+                      <td className="px-3 py-2 text-ink-muted">{row.reason}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Modal>
 
       {/* Adjustment / Mobile Physical Count Modal */}
       <Modal

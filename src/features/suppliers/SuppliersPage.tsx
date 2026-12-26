@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
-import { Pencil, Plus, Search } from 'lucide-react';
+import { Eye, Pencil, Phone, Plus, Search } from 'lucide-react';
 import { requireSupabase, queryKeys } from '@/lib/api';
 import { mapAppError } from '@/lib/errors';
 import { useAuth } from '@/hooks/useAuth';
@@ -14,6 +14,7 @@ import { Modal } from '@/components/ui/Modal';
 import { DataTable, type Column } from '@/components/common/DataTable';
 import { LoadingState } from '@/components/common/LoadingState';
 import { ErrorState } from '@/components/common/ErrorState';
+import { formatDateTime, formatVnd } from '@/utils/format';
 import type { Database } from '@/types/database.types';
 
 type SupplierRow = Database['public']['Tables']['suppliers']['Row'];
@@ -27,10 +28,13 @@ const supplierSchema = z.object({
 });
 
 export function SuppliersPage() {
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
+  const isAdmin = profile?.role === 'ADMIN';
   const queryClient = useQueryClient();
   const toast = useToast();
+
   const [search, setSearch] = useState('');
+  const [detailSupplier, setDetailSupplier] = useState<SupplierRow | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<SupplierRow | null>(null);
   const [code, setCode] = useState('');
@@ -44,12 +48,82 @@ export function SuppliersPage() {
     queryKey: queryKeys.suppliers,
     queryFn: async () => {
       const supabase = requireSupabase();
-      const { data, error } = await supabase
-        .from('suppliers')
-        .select('*')
-        .order('code', { ascending: true });
-      if (error) throw error;
-      return data;
+      const [supRes, docsRes] = await Promise.all([
+        supabase.from('suppliers').select('*').order('code', { ascending: true }),
+        supabase
+          .from('stock_documents')
+          .select('id, doc_number, supplier_id, total_amount, paid_amount, payment_status, created_at')
+          .eq('doc_type', 'receive')
+          .eq('status', 'posted')
+          .order('created_at', { ascending: false })
+          .limit(300),
+      ]);
+      if (supRes.error) throw supRes.error;
+      if (docsRes.error) throw docsRes.error;
+
+      const totalImportBySup = new Map<string, number>();
+      const payableBySup = new Map<string, number>();
+      const receiptCountBySup = new Map<string, number>();
+
+      for (const d of docsRes.data) {
+        if (!d.supplier_id) continue;
+        totalImportBySup.set(d.supplier_id, (totalImportBySup.get(d.supplier_id) ?? 0) + d.total_amount);
+        receiptCountBySup.set(d.supplier_id, (receiptCountBySup.get(d.supplier_id) ?? 0) + 1);
+        const remain = Math.max(0, d.total_amount - d.paid_amount);
+        payableBySup.set(d.supplier_id, (payableBySup.get(d.supplier_id) ?? 0) + remain);
+      }
+
+      return {
+        suppliers: supRes.data,
+        receipts: docsRes.data,
+        totalImportBySup,
+        payableBySup,
+        receiptCountBySup,
+      };
+    },
+  });
+
+  const detailQuery = useQuery({
+    queryKey: ['supplier-detail', detailSupplier?.id],
+    enabled: Boolean(detailSupplier),
+    queryFn: async () => {
+      if (!detailSupplier) return { skus: [] as { sku_code: string; name: string; times: number }[], payments: [] as Database['public']['Tables']['payments']['Row'][] };
+      const supabase = requireSupabase();
+      const supReceipts = (suppliersQuery.data?.receipts ?? []).filter((r) => r.supplier_id === detailSupplier.id);
+      const docIds = supReceipts.map((r) => r.id);
+
+      const [itemsRes, payRes] = await Promise.all([
+        docIds.length > 0
+          ? supabase
+              .from('stock_document_items')
+              .select('sku_code_snapshot, product_name_snapshot')
+              .in('document_id', docIds)
+          : Promise.resolve({ data: [], error: null }),
+        isAdmin
+          ? supabase
+              .from('payments')
+              .select('*')
+              .eq('supplier_id', detailSupplier.id)
+              .order('paid_at', { ascending: false })
+              .limit(50)
+          : Promise.resolve({ data: [], error: null }),
+      ]);
+
+      if (itemsRes.error) throw itemsRes.error;
+      if (payRes.error) throw payRes.error;
+
+      const skuFreq = new Map<string, { sku_code: string; name: string; times: number }>();
+      for (const item of itemsRes.data ?? []) {
+        const key = item.sku_code_snapshot ?? '—';
+        const cur = skuFreq.get(key) ?? { sku_code: key, name: item.product_name_snapshot ?? '—', times: 0 };
+        cur.times += 1;
+        skuFreq.set(key, cur);
+      }
+
+      return {
+        skus: Array.from(skuFreq.values()).sort((a, b) => b.times - a.times),
+        payments: payRes.data ?? [],
+      };
     },
   });
 
@@ -110,7 +184,7 @@ export function SuppliersPage() {
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const list = suppliersQuery.data ?? [];
+    const list = suppliersQuery.data?.suppliers ?? [];
     if (!q) return list;
     return list.filter(
       (s) =>
@@ -118,7 +192,7 @@ export function SuppliersPage() {
         s.name.toLowerCase().includes(q) ||
         (s.phone ?? '').toLowerCase().includes(q),
     );
-  }, [suppliersQuery.data, search]);
+  }, [suppliersQuery.data?.suppliers, search]);
 
   const openCreate = () => {
     setEditing(null);
@@ -142,6 +216,11 @@ export function SuppliersPage() {
     setModalOpen(true);
   };
 
+  const detailReceipts = useMemo(
+    () => (detailSupplier ? (suppliersQuery.data?.receipts ?? []).filter((r) => r.supplier_id === detailSupplier.id) : []),
+    [detailSupplier, suppliersQuery.data?.receipts],
+  );
+
   const columns: Column<SupplierRow>[] = [
     {
       key: 'code',
@@ -160,8 +239,31 @@ export function SuppliersPage() {
     },
     {
       key: 'phone',
-      header: 'Điện thoại',
-      render: (r) => <span className="font-mono text-xs text-ink">{r.phone ?? '—'}</span>,
+      header: 'Liên hệ nhanh',
+      render: (r) =>
+        r.phone ? (
+          <a href={`tel:${r.phone}`} className="inline-flex items-center gap-1 font-mono text-xs text-primary hover:underline">
+            <Phone className="h-3 w-3" aria-hidden="true" />
+            {r.phone}
+          </a>
+        ) : (
+          <span className="text-xs text-ink-muted">—</span>
+        ),
+    },
+    {
+      key: 'import',
+      header: 'Tổng nhập / Nợ NCC',
+      align: 'right',
+      render: (r) => {
+        const total = suppliersQuery.data?.totalImportBySup.get(r.id) ?? 0;
+        const debt = suppliersQuery.data?.payableBySup.get(r.id) ?? 0;
+        return (
+          <div className="text-right font-mono text-xs">
+            <p className="font-semibold text-ink">{formatVnd(total)}</p>
+            {debt > 0 && <p className="text-[11px] text-warning">Nợ: {formatVnd(debt)}</p>}
+          </div>
+        );
+      },
     },
     {
       key: 'status',
@@ -177,8 +279,12 @@ export function SuppliersPage() {
       header: 'Thao tác',
       align: 'right',
       render: (r) => (
-        <div className="flex justify-end gap-1.5">
-          <Button size="sm" variant="outline" onClick={() => openEdit(r)}>
+        <div className="flex justify-end gap-1">
+          <Button size="sm" variant="outline" onClick={() => setDetailSupplier(r)}>
+            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+            Chi tiết
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => openEdit(r)}>
             <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
             Sửa
           </Button>
@@ -188,7 +294,7 @@ export function SuppliersPage() {
             disabled={toggleMutation.isPending}
             onClick={() => toggleMutation.mutate(r)}
           >
-            {r.is_active ? 'Ẩn' : 'Bật lại'}
+            {r.is_active ? 'Ẩn' : 'Bật'}
           </Button>
         </div>
       ),
@@ -202,7 +308,7 @@ export function SuppliersPage() {
           <p className="font-mono text-[11px] uppercase tracking-widest text-ink-muted">Đối tác</p>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight text-ink">Nhà cung cấp</h1>
           <p className="mt-1 text-sm text-ink-muted">
-            Quản lý xưởng nhựa, đại lý sỉ và nguồn nhập hàng cho kho.
+            Quản lý xưởng nhựa, đại lý sỉ, lịch sử nhập hàng, công nợ phải trả và sản phẩm thường nhập.
           </p>
         </div>
         <Button onClick={openCreate}>
@@ -245,6 +351,129 @@ export function SuppliersPage() {
         </div>
       </Card>
 
+      {/* Supplier Detail Modal */}
+      <Modal
+        open={Boolean(detailSupplier)}
+        onClose={() => setDetailSupplier(null)}
+        title={detailSupplier ? `${detailSupplier.code} — ${detailSupplier.name}` : 'Chi tiết nhà cung cấp'}
+        description={detailSupplier?.address ?? undefined}
+        size="xl"
+      >
+        {detailSupplier && (
+          <div className="space-y-5">
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="rounded-md border border-border bg-surface-muted p-3">
+                <p className="text-[11px] uppercase tracking-wider text-ink-muted">Tổng giá trị nhập</p>
+                <p className="mt-1 font-mono text-lg font-semibold text-primary">
+                  {formatVnd(suppliersQuery.data?.totalImportBySup.get(detailSupplier.id) ?? 0)}
+                </p>
+                <p className="text-[11px] text-ink-muted">{detailReceipts.length} phiếu nhập</p>
+              </div>
+              <div className="rounded-md border border-border bg-surface-muted p-3">
+                <p className="text-[11px] uppercase tracking-wider text-ink-muted">Công nợ phải trả NCC</p>
+                <p className="mt-1 font-mono text-lg font-semibold text-warning">
+                  {formatVnd(suppliersQuery.data?.payableBySup.get(detailSupplier.id) ?? 0)}
+                </p>
+                <p className="text-[11px] text-ink-muted">SĐT: {detailSupplier.phone ?? 'Chưa có'}</p>
+              </div>
+              <div className="rounded-md border border-border bg-surface-muted p-3">
+                <p className="text-[11px] uppercase tracking-wider text-ink-muted">Ghi chú hợp tác</p>
+                <p className="mt-1 text-xs text-ink">{detailSupplier.note || 'Không có ghi chú'}</p>
+              </div>
+            </div>
+
+            <div>
+              <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                Sản phẩm thường nhập từ NCC này ({detailQuery.data?.skus.length ?? 0})
+              </h3>
+              {detailQuery.isLoading ? (
+                <LoadingState label="Đang tải danh sách sản phẩm..." />
+              ) : (detailQuery.data?.skus.length ?? 0) === 0 ? (
+                <p className="rounded border border-border p-3 text-xs text-ink-muted">Chưa có sản phẩm nhập từ NCC này.</p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {(detailQuery.data?.skus ?? []).map((s) => (
+                    <Badge key={s.sku_code} tone="neutral">
+                      {s.sku_code} · {s.name} ({s.times} lần)
+                    </Badge>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div>
+              <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                Lịch sử phiếu nhập ({detailReceipts.length})
+              </h3>
+              {detailReceipts.length === 0 ? (
+                <p className="rounded border border-border p-3 text-xs text-ink-muted">Chưa có phiếu nhập nào.</p>
+              ) : (
+                <div className="max-h-48 overflow-y-auto rounded-md border border-border">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-border bg-surface-muted text-ink-muted">
+                      <tr>
+                        <th className="px-3 py-2">Số phiếu</th>
+                        <th className="px-3 py-2">Ngày nhập</th>
+                        <th className="px-3 py-2 text-right">Tổng nhập</th>
+                        <th className="px-3 py-2 text-right">Còn nợ</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {detailReceipts.map((r) => {
+                        const remain = Math.max(0, r.total_amount - r.paid_amount);
+                        return (
+                          <tr key={r.id}>
+                            <td className="px-3 py-2 font-mono font-semibold text-ink">{r.doc_number}</td>
+                            <td className="px-3 py-2 font-mono text-ink-muted">{formatDateTime(r.created_at)}</td>
+                            <td className="px-3 py-2 text-right font-mono">{formatVnd(r.total_amount)}</td>
+                            <td className={`px-3 py-2 text-right font-mono font-semibold ${remain > 0 ? 'text-warning' : 'text-success'}`}>
+                              {remain > 0 ? formatVnd(remain) : 'Đã trả đủ'}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {isAdmin && (
+              <div>
+                <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                  Lịch sử thanh toán cho NCC ({detailQuery.data?.payments.length ?? 0})
+                </h3>
+                {(detailQuery.data?.payments.length ?? 0) === 0 ? (
+                  <p className="rounded border border-border p-3 text-xs text-ink-muted">Chưa có khoản thanh toán nào.</p>
+                ) : (
+                  <div className="max-h-40 overflow-y-auto rounded-md border border-border">
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b border-border bg-surface-muted text-ink-muted">
+                        <tr>
+                          <th className="px-3 py-2">Thời gian</th>
+                          <th className="px-3 py-2">Phương thức</th>
+                          <th className="px-3 py-2 text-right">Số tiền</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border">
+                        {(detailQuery.data?.payments ?? []).map((p) => (
+                          <tr key={p.id}>
+                            <td className="px-3 py-2 font-mono text-ink-muted">{formatDateTime(p.paid_at)}</td>
+                            <td className="px-3 py-2">{p.payment_method === 'cash' ? 'Tiền mặt' : 'Chuyển khoản'}</td>
+                            <td className="px-3 py-2 text-right font-mono font-semibold">{formatVnd(p.amount)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
+
+      {/* Edit/Create Supplier Modal */}
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}

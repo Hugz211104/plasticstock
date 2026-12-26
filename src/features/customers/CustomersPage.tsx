@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
-import { Banknote, Pencil, Plus, RotateCcw, Search } from 'lucide-react';
+import { Banknote, Eye, Pencil, Phone, Plus, RotateCcw, Search } from 'lucide-react';
 import { queryKeys, requireSupabase } from '@/lib/api';
 import { createIdempotencyKey } from '@/lib/idempotency';
 import { mapAppError } from '@/lib/errors';
@@ -39,6 +39,8 @@ export function CustomersPage() {
 
   const [tab, setTab] = useState<'customers' | 'receivables' | 'payments'>('customers');
   const [search, setSearch] = useState('');
+  const [onlyWithDebt, setOnlyWithDebt] = useState(false);
+  const [detailCustomer, setDetailCustomer] = useState<CustomerRow | null>(null);
   const [custModalOpen, setCustModalOpen] = useState(false);
   const [editing, setEditing] = useState<CustomerRow | null>(null);
   const [code, setCode] = useState('');
@@ -48,13 +50,11 @@ export function CustomersPage() {
   const [note, setNote] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
 
-  // Payment collection modal
   const [payDoc, setPayDoc] = useState<DocRow | null>(null);
   const [payAmount, setPayAmount] = useState('');
   const [payMethod, setPayMethod] = useState('cash');
   const [payNote, setPayNote] = useState('');
 
-  // Payment reversal modal (ADMIN only)
   const [revPay, setRevPay] = useState<PaymentRow | null>(null);
   const [revReason, setRevReason] = useState('');
 
@@ -69,9 +69,9 @@ export function CustomersPage() {
           .select('*')
           .eq('doc_type', 'sale')
           .eq('status', 'posted')
-          .in('payment_status', ['unpaid', 'partial'])
-          .order('created_at', { ascending: false }),
-        supabase.from('payments').select('*').order('paid_at', { ascending: false }).limit(100),
+          .order('created_at', { ascending: false })
+          .limit(300),
+        supabase.from('payments').select('*').order('paid_at', { ascending: false }).limit(200),
       ]);
 
       if (custRes.error) throw custRes.error;
@@ -80,23 +80,34 @@ export function CustomersPage() {
 
       const custMap = new Map(custRes.data.map((c) => [c.id, c.name]));
       const debtByCustomer = new Map<string, number>();
+      const revenueByCustomer = new Map<string, number>();
+      const orderCountByCustomer = new Map<string, number>();
+
       for (const d of docsRes.data) {
         if (d.customer_id) {
-          const remain = Math.max(0, d.total_amount - d.paid_amount);
-          debtByCustomer.set(d.customer_id, (debtByCustomer.get(d.customer_id) ?? 0) + remain);
+          revenueByCustomer.set(d.customer_id, (revenueByCustomer.get(d.customer_id) ?? 0) + d.total_amount);
+          orderCountByCustomer.set(d.customer_id, (orderCountByCustomer.get(d.customer_id) ?? 0) + 1);
+          if (d.payment_status === 'unpaid' || d.payment_status === 'partial') {
+            const remain = Math.max(0, d.total_amount - d.paid_amount);
+            debtByCustomer.set(d.customer_id, (debtByCustomer.get(d.customer_id) ?? 0) + remain);
+          }
         }
       }
 
+      const receivables = docsRes.data.filter((d) => d.payment_status === 'unpaid' || d.payment_status === 'partial');
       const reversedIds = new Set(
         payRes.data.map((p) => p.reverses_payment_id).filter((id): id is string => Boolean(id)),
       );
 
       return {
         customers: custRes.data,
-        receivables: docsRes.data,
+        allSales: docsRes.data,
+        receivables,
         payments: payRes.data,
         custMap,
         debtByCustomer,
+        revenueByCustomer,
+        orderCountByCustomer,
         reversedIds,
       };
     },
@@ -158,6 +169,7 @@ export function CustomersPage() {
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.customers });
+      void queryClient.invalidateQueries({ queryKey: ['orders-history'] });
       void queryClient.invalidateQueries({ queryKey: queryKeys.dashboard });
       toast.success('Đã ghi nhận thu công nợ thành công.');
       setPayDoc(null);
@@ -197,14 +209,17 @@ export function CustomersPage() {
   const filteredCustomers = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = dataQuery.data?.customers ?? [];
-    if (!q) return list;
-    return list.filter(
-      (c) =>
+    const debtMap = dataQuery.data?.debtByCustomer;
+    return list.filter((c) => {
+      if (onlyWithDebt && (debtMap?.get(c.id) ?? 0) <= 0) return false;
+      if (!q) return true;
+      return (
         c.code.toLowerCase().includes(q) ||
         c.name.toLowerCase().includes(q) ||
-        (c.phone ?? '').toLowerCase().includes(q),
-    );
-  }, [dataQuery.data?.customers, search]);
+        (c.phone ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [dataQuery.data, search, onlyWithDebt]);
 
   const totalReceivable = useMemo(
     () => (dataQuery.data?.receivables ?? []).reduce((sum, d) => sum + Math.max(0, d.total_amount - d.paid_amount), 0),
@@ -233,6 +248,16 @@ export function CustomersPage() {
     setCustModalOpen(true);
   };
 
+  const detailOrders = useMemo(
+    () => (detailCustomer ? (dataQuery.data?.allSales ?? []).filter((d) => d.customer_id === detailCustomer.id) : []),
+    [detailCustomer, dataQuery.data?.allSales],
+  );
+
+  const detailPayments = useMemo(
+    () => (detailCustomer ? (dataQuery.data?.payments ?? []).filter((p) => p.customer_id === detailCustomer.id) : []),
+    [detailCustomer, dataQuery.data?.payments],
+  );
+
   const customerColumns: Column<CustomerRow>[] = [
     {
       key: 'code',
@@ -246,13 +271,37 @@ export function CustomersPage() {
         <div>
           <p className="font-medium text-ink">{r.name}</p>
           {r.address && <p className="text-xs text-ink-muted">{r.address}</p>}
+          {r.note && <p className="text-[11px] text-primary">Ghi chú: {r.note}</p>}
         </div>
       ),
     },
     {
       key: 'phone',
       header: 'Điện thoại',
-      render: (r) => <span className="font-mono text-xs text-ink">{r.phone ?? '—'}</span>,
+      render: (r) =>
+        r.phone ? (
+          <a href={`tel:${r.phone}`} className="inline-flex items-center gap-1 font-mono text-xs text-primary hover:underline">
+            <Phone className="h-3 w-3" aria-hidden="true" />
+            {r.phone}
+          </a>
+        ) : (
+          <span className="text-xs text-ink-muted">—</span>
+        ),
+    },
+    {
+      key: 'revenue',
+      header: 'Doanh số tích lũy',
+      align: 'right',
+      render: (r) => {
+        const rev = dataQuery.data?.revenueByCustomer.get(r.id) ?? 0;
+        const cnt = dataQuery.data?.orderCountByCustomer.get(r.id) ?? 0;
+        return (
+          <div className="text-right font-mono text-xs">
+            <p className="font-semibold text-ink">{formatVnd(rev)}</p>
+            <p className="text-[10px] text-ink-muted">{cnt} đơn</p>
+          </div>
+        );
+      },
     },
     {
       key: 'debt',
@@ -272,10 +321,16 @@ export function CustomersPage() {
       header: 'Thao tác',
       align: 'right',
       render: (r) => (
-        <Button size="sm" variant="outline" onClick={() => openEdit(r)}>
-          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-          Sửa
-        </Button>
+        <div className="flex justify-end gap-1">
+          <Button size="sm" variant="outline" onClick={() => setDetailCustomer(r)}>
+            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+            Chi tiết
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => openEdit(r)}>
+            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+            Sửa
+          </Button>
+        </div>
       ),
     },
   ];
@@ -284,7 +339,12 @@ export function CustomersPage() {
     {
       key: 'doc',
       header: 'Số đơn',
-      render: (r) => <span className="font-mono text-xs font-semibold text-ink">{r.doc_number}</span>,
+      render: (r) => (
+        <div>
+          <p className="font-mono text-xs font-semibold text-ink">{r.doc_number}</p>
+          <p className="font-mono text-[11px] text-ink-muted">{formatDateTime(r.created_at)}</p>
+        </div>
+      ),
     },
     {
       key: 'cust',
@@ -392,10 +452,10 @@ export function CustomersPage() {
     <div className="space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="font-mono text-[11px] uppercase tracking-widest text-ink-muted">Khách hàng & Tài chính</p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-ink">Khách hàng & Công nợ</h1>
+          <p className="font-mono text-[11px] uppercase tracking-widest text-ink-muted">Khách hàng &amp; Tài chính</p>
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-ink">Khách hàng &amp; Công nợ</h1>
           <p className="mt-1 text-sm text-ink-muted">
-            Quản lý khách hàng thân thiết, thu công nợ theo đơn và sổ thanh toán bất biến.
+            Quản lý khách hàng sỉ/lẻ, doanh số tích lũy, lịch sử mua hàng và sổ thanh toán bất biến.
           </p>
         </div>
         <Button onClick={openCreate}>
@@ -419,7 +479,7 @@ export function CustomersPage() {
         </Card>
       </div>
 
-      <div className="flex gap-1 border-b border-border">
+      <div className="flex gap-1 border-b border-border overflow-x-auto">
         {[
           { id: 'customers' as const, label: 'Danh sách khách hàng' },
           { id: 'receivables' as const, label: `Công nợ phải thu (${dataQuery.data?.receivables.length ?? 0})` },
@@ -429,7 +489,7 @@ export function CustomersPage() {
             key={t.id}
             type="button"
             onClick={() => setTab(t.id)}
-            className={`border-b-2 px-4 py-2 text-sm font-medium transition-colors cursor-pointer ${
+            className={`whitespace-nowrap border-b-2 px-4 py-2 text-sm font-medium transition-colors cursor-pointer ${
               tab === t.id ? 'border-primary text-primary' : 'border-transparent text-ink-muted hover:text-ink'
             }`}
           >
@@ -447,8 +507,8 @@ export function CustomersPage() {
         />
       ) : tab === 'customers' ? (
         <Card padding="none">
-          <div className="border-b border-border p-4">
-            <div className="relative max-w-sm">
+          <div className="flex flex-col gap-3 border-b border-border p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="relative max-w-sm flex-1">
               <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-ink-muted" />
               <input
                 type="search"
@@ -458,13 +518,22 @@ export function CustomersPage() {
                 className="h-10 w-full rounded-md border border-border-strong bg-surface pr-3 pl-9 text-sm text-ink"
               />
             </div>
+            <label className="flex items-center gap-2 text-xs font-medium text-ink cursor-pointer">
+              <input
+                type="checkbox"
+                checked={onlyWithDebt}
+                onChange={(e) => setOnlyWithDebt(e.target.checked)}
+                className="h-4 w-4 rounded border-border-strong"
+              />
+              Chỉ hiện khách đang có công nợ
+            </label>
           </div>
           <div className="p-4">
             <DataTable
               columns={customerColumns}
               rows={filteredCustomers}
               rowKey={(r) => r.id}
-              emptyTitle="Chưa có khách hàng nào"
+              emptyTitle="Không tìm thấy khách hàng nào"
               emptyDescription="Thêm khách hàng để bán công nợ và theo dõi lịch sử mua hàng."
             />
           </div>
@@ -491,7 +560,130 @@ export function CustomersPage() {
         </Card>
       )}
 
-      {/* Customer Modal */}
+      {/* Customer Detail Modal: Cumulative Sales + Order History + Payment History */}
+      <Modal
+        open={Boolean(detailCustomer)}
+        onClose={() => setDetailCustomer(null)}
+        title={detailCustomer ? `${detailCustomer.code} — ${detailCustomer.name}` : 'Chi tiết khách hàng'}
+        description={detailCustomer?.address ?? undefined}
+        size="xl"
+      >
+        {detailCustomer && (
+          <div className="space-y-5">
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="rounded-md border border-border bg-surface-muted p-3">
+                <p className="text-[11px] uppercase tracking-wider text-ink-muted">Tổng doanh số tích lũy</p>
+                <p className="mt-1 font-mono text-lg font-semibold text-primary">
+                  {formatVnd(dataQuery.data?.revenueByCustomer.get(detailCustomer.id) ?? 0)}
+                </p>
+                <p className="text-[11px] text-ink-muted">{detailOrders.length} đơn đã ghi sổ</p>
+              </div>
+              <div className="rounded-md border border-border bg-surface-muted p-3">
+                <p className="text-[11px] uppercase tracking-wider text-ink-muted">Công nợ hiện tại</p>
+                <p className="mt-1 font-mono text-lg font-semibold text-warning">
+                  {formatVnd(dataQuery.data?.debtByCustomer.get(detailCustomer.id) ?? 0)}
+                </p>
+                <p className="text-[11px] text-ink-muted">SĐT: {detailCustomer.phone ?? 'Chưa có'}</p>
+              </div>
+              <div className="rounded-md border border-border bg-surface-muted p-3">
+                <p className="text-[11px] uppercase tracking-wider text-ink-muted">Ghi chú công nợ</p>
+                <p className="mt-1 text-xs text-ink">{detailCustomer.note || 'Không có ghi chú'}</p>
+              </div>
+            </div>
+
+            <div>
+              <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                Lịch sử đơn mua hàng ({detailOrders.length})
+              </h3>
+              {detailOrders.length === 0 ? (
+                <p className="rounded border border-border p-3 text-xs text-ink-muted">Khách chưa có đơn mua nào.</p>
+              ) : (
+                <div className="max-h-56 overflow-y-auto rounded-md border border-border">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-border bg-surface-muted text-ink-muted">
+                      <tr>
+                        <th className="px-3 py-2">Số đơn</th>
+                        <th className="px-3 py-2">Ngày mua</th>
+                        <th className="px-3 py-2 text-right">Tổng tiền</th>
+                        <th className="px-3 py-2 text-right">Còn nợ</th>
+                        <th className="px-3 py-2 text-right">Thao tác</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {detailOrders.map((d) => {
+                        const remain = Math.max(0, d.total_amount - d.paid_amount);
+                        return (
+                          <tr key={d.id}>
+                            <td className="px-3 py-2 font-mono font-semibold text-ink">{d.doc_number}</td>
+                            <td className="px-3 py-2 font-mono text-ink-muted">{formatDateTime(d.created_at)}</td>
+                            <td className="px-3 py-2 text-right font-mono">{formatVnd(d.total_amount)}</td>
+                            <td className={`px-3 py-2 text-right font-mono font-semibold ${remain > 0 ? 'text-warning' : 'text-success'}`}>
+                              {remain > 0 ? formatVnd(remain) : 'Đã đủ'}
+                            </td>
+                            <td className="px-3 py-2 text-right">
+                              {remain > 0 && (
+                                <Button
+                                  size="sm"
+                                  onClick={() => {
+                                    setPayDoc(d);
+                                    setPayAmount(String(remain));
+                                    setPayMethod('cash');
+                                    setPayNote('');
+                                  }}
+                                >
+                                  Thu nợ
+                                </Button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            <div>
+              <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                Lịch sử thanh toán ({detailPayments.length})
+              </h3>
+              {detailPayments.length === 0 ? (
+                <p className="rounded border border-border p-3 text-xs text-ink-muted">Chưa có giao dịch thanh toán nào.</p>
+              ) : (
+                <div className="max-h-44 overflow-y-auto rounded-md border border-border">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-border bg-surface-muted text-ink-muted">
+                      <tr>
+                        <th className="px-3 py-2">Thời gian</th>
+                        <th className="px-3 py-2">Loại</th>
+                        <th className="px-3 py-2">Phương thức</th>
+                        <th className="px-3 py-2 text-right">Số tiền</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {detailPayments.map((p) => (
+                        <tr key={p.id}>
+                          <td className="px-3 py-2 font-mono text-ink-muted">{formatDateTime(p.paid_at)}</td>
+                          <td className="px-3 py-2">
+                            <Badge tone={p.payment_kind === 'payment' ? 'success' : 'danger'}>
+                              {p.payment_kind === 'payment' ? 'Thu tiền' : 'Hoàn / Đảo'}
+                            </Badge>
+                          </td>
+                          <td className="px-3 py-2">{p.payment_method === 'cash' ? 'Tiền mặt' : 'Chuyển khoản'}</td>
+                          <td className="px-3 py-2 text-right font-mono font-semibold">{formatVnd(p.amount)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Customer Edit/Create Modal */}
       <Modal
         open={custModalOpen}
         onClose={() => setCustModalOpen(false)}
@@ -516,7 +708,7 @@ export function CustomersPage() {
           </div>
           <Input label="Tên khách hàng / Quán ăn / Tạp hóa" required placeholder="Tạp hóa Cô Ba..." value={name} onChange={(e) => setName(e.target.value)} />
           <Input label="Địa chỉ" value={address} onChange={(e) => setAddress(e.target.value)} />
-          <Input label="Ghi chú" value={note} onChange={(e) => setNote(e.target.value)} />
+          <Input label="Ghi chú / Hạn mức công nợ" placeholder="Thanh toán cuối tuần, hạn mức 5 triệu..." value={note} onChange={(e) => setNote(e.target.value)} />
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="outline" onClick={() => setCustModalOpen(false)}>
               Hủy

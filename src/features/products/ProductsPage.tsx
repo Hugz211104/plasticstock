@@ -63,6 +63,7 @@ export function ProductsPage() {
 
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('active');
   const [createOpen, setCreateOpen] = useState(false);
   const [convSku, setConvSku] = useState<SkuCatalogItem | null>(null);
 
@@ -290,10 +291,49 @@ export function ProductsPage() {
     },
   });
 
+  const toggleSkuMutation = useMutation({
+    mutationFn: async (sku: SkuCatalogItem) => {
+      const supabase = requireSupabase();
+      const { error } = await supabase
+        .from('product_skus')
+        .update({ is_active: !sku.is_active })
+        .eq('id', sku.id);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.skus });
+      void queryClient.invalidateQueries({ queryKey: ['pos-catalog'] });
+      toast.success('Đã cập nhật trạng thái kinh doanh của sản phẩm.');
+    },
+    onError: (err) => toast.error(mapAppError(err).userMessage),
+  });
+
+  const priceHistoryQuery = useQuery({
+    queryKey: ['sku-price-history', convSku?.id],
+    enabled: Boolean(convSku && isAdmin),
+    queryFn: async () => {
+      if (!convSku) return [];
+      const convIds = convSku.conversions.map((c) => c.id);
+      if (convIds.length === 0) return [];
+      const supabase = requireSupabase();
+      const { data, error } = await supabase
+        .from('audit_logs')
+        .select('id, action, entity_id, before_data, after_data, created_at')
+        .eq('entity_type', 'sku_unit_conversions')
+        .in('entity_id', convIds)
+        .order('id', { ascending: false })
+        .limit(10);
+      if (error) throw error;
+      return data;
+    },
+  });
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = catalogQuery.data?.items ?? [];
     return list.filter((item) => {
+      if (statusFilter === 'active' && !item.is_active) return false;
+      if (statusFilter === 'inactive' && item.is_active) return false;
       if (categoryFilter && item.category_id !== categoryFilter) return false;
       if (!q) return true;
       return (
@@ -302,7 +342,7 @@ export function ProductsPage() {
         item.category_name.toLowerCase().includes(q)
       );
     });
-  }, [catalogQuery.data?.items, search, categoryFilter]);
+  }, [catalogQuery.data?.items, search, categoryFilter, statusFilter]);
 
   const openCreateModal = () => {
     const defaultUnit = catalogQuery.data?.units.find((u) => u.code === 'CAI') ?? catalogQuery.data?.units[0];
@@ -356,20 +396,39 @@ export function ProductsPage() {
       header: 'Quy đổi & Giá bán độc lập',
       render: (r) => (
         <div className="flex flex-wrap gap-1.5">
-          {r.conversions.map((c) => (
-            <span
-              key={c.id}
-              className="inline-flex items-center gap-1 rounded border border-border bg-surface-muted px-2 py-0.5 font-mono text-[11px] text-ink"
-            >
-              <span>
-                {c.unit_name} (×{formatQty(Number(c.factor_to_base))})
+          {r.conversions.length === 0 ? (
+            <Badge tone="warning">Chưa thiết lập giá</Badge>
+          ) : (
+            r.conversions.map((c) => (
+              <span
+                key={c.id}
+                className="inline-flex items-center gap-1 rounded border border-border bg-surface-muted px-2 py-0.5 font-mono text-[11px] text-ink"
+              >
+                <span>
+                  {c.unit_name} (×{formatQty(Number(c.factor_to_base))})
+                </span>
+                {c.is_sales_unit ? (
+                  c.selling_price == null ? (
+                    <span className="font-semibold text-warning">· Chưa đặt giá</span>
+                  ) : (
+                    <span className="font-semibold text-primary">· {formatVnd(c.selling_price)}</span>
+                  )
+                ) : (
+                  <span className="text-ink-muted">· Chỉ nhập</span>
+                )}
               </span>
-              {c.is_sales_unit && c.selling_price != null && (
-                <span className="font-semibold text-primary">· {formatVnd(c.selling_price)}</span>
-              )}
-            </span>
-          ))}
+            ))
+          )}
         </div>
+      ),
+    },
+    {
+      key: 'biz_status',
+      header: 'Kinh doanh',
+      render: (r) => (
+        <Badge tone={r.is_active ? 'success' : 'neutral'}>
+          {r.is_active ? 'Đang bán' : 'Ngừng bán'}
+        </Badge>
       ),
     },
     {
@@ -398,10 +457,20 @@ export function ProductsPage() {
       align: 'right',
       render: (r) =>
         isAdmin ? (
-          <Button size="sm" variant="outline" onClick={() => openConvModal(r)}>
-            <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-            Quy đổi / Giá
-          </Button>
+          <div className="flex justify-end gap-1">
+            <Button size="sm" variant="outline" onClick={() => openConvModal(r)}>
+              <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+              Quy đổi / Giá
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={toggleSkuMutation.isPending}
+              onClick={() => toggleSkuMutation.mutate(r)}
+            >
+              {r.is_active ? 'Ngừng bán' : 'Mở bán'}
+            </Button>
+          </div>
         ) : (
           <span className="text-xs text-ink-muted">Chỉ xem</span>
         ),
@@ -454,6 +523,16 @@ export function ProductsPage() {
                   {c.name}
                 </option>
               ))}
+            </select>
+            <select
+              aria-label="Lọc trạng thái kinh doanh"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as 'all' | 'active' | 'inactive')}
+              className="h-10 rounded-md border border-border-strong bg-surface px-3 text-sm text-ink focus:border-primary focus:outline-none"
+            >
+              <option value="active">Đang kinh doanh</option>
+              <option value="inactive">Ngừng kinh doanh</option>
+              <option value="all">Tất cả trạng thái</option>
             </select>
           </div>
           <p className="font-mono text-xs text-ink-muted">{filtered.length} mã SKU</p>
@@ -612,12 +691,27 @@ export function ProductsPage() {
               </p>
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {convSku.conversions.map((c) => (
-                  <Badge key={c.id} tone="primary">
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => {
+                      setConvUnitId(c.unit_id);
+                      setConvFactor(String(Number(c.factor_to_base)));
+                      setConvPrice(c.selling_price != null ? String(c.selling_price) : '');
+                      setConvIsPurchase(c.is_purchase_unit);
+                      setConvIsSales(c.is_sales_unit);
+                    }}
+                    className="rounded border border-primary/30 bg-primary-soft px-2.5 py-1 font-mono text-[11px] font-medium text-primary hover:border-primary cursor-pointer"
+                    title="Bấm để nạp sẵn vào ô chỉnh sửa bên dưới"
+                  >
                     1 {c.unit_name} = {formatQty(Number(c.factor_to_base))} {convSku.base_unit_name}
-                    {c.selling_price != null ? ` · ${formatVnd(c.selling_price)}` : ''}
-                  </Badge>
+                    {c.selling_price != null ? ` · ${formatVnd(c.selling_price)}` : ' · Chưa đặt giá'}
+                  </button>
                 ))}
               </div>
+              <p className="mt-1.5 text-[11px] text-ink-muted">
+                Mẹo: Bấm vào từng thẻ đơn vị phía trên để nạp sẵn hệ số và giá vào ô chỉnh sửa bên dưới.
+              </p>
             </div>
 
             <form
@@ -633,53 +727,86 @@ export function ProductsPage() {
                   {convError}
                 </div>
               )}
-              <div className="grid gap-4 sm:grid-cols-3">
-                <Select
-                  label="Đơn vị đóng gói"
-                  required
-                  value={convUnitId}
-                  onChange={(e) => setConvUnitId(e.target.value)}
-                  options={units.filter((u) => u.is_active).map((u) => ({ value: u.id, label: `${u.name} (${u.code})` }))}
-                />
-                <Input
-                  label={`Quy đổi ra ${convSku.base_unit_name}`}
-                  type="number"
-                  step="any"
-                  min={0.000001}
-                  required
-                  value={convFactor}
-                  onChange={(e) => setConvFactor(e.target.value)}
-                />
-                <Input
-                  label="Giá bán độc lập (VND)"
-                  type="number"
-                  min={0}
-                  disabled={!convIsSales}
-                  value={convPrice}
-                  onChange={(e) => setConvPrice(e.target.value)}
-                />
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-3 rounded-md border border-border bg-surface-muted/50 p-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+                    1. Quy đổi số lượng
+                  </p>
+                  <Select
+                    label="Đơn vị đóng gói"
+                    required
+                    value={convUnitId}
+                    onChange={(e) => setConvUnitId(e.target.value)}
+                    options={units.filter((u) => u.is_active).map((u) => ({ value: u.id, label: `${u.name} (${u.code})` }))}
+                  />
+                  <Input
+                    label={`1 đơn vị này bằng bao nhiêu ${convSku.base_unit_name}?`}
+                    type="number"
+                    step="any"
+                    min={0.000001}
+                    required
+                    value={convFactor}
+                    onChange={(e) => setConvFactor(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-3 rounded-md border border-primary/25 bg-primary-soft/25 p-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-primary">
+                    2. Giá bán độc lập (VND)
+                  </p>
+                  <Input
+                    label="Giá bán cho 1 đơn vị đóng gói này"
+                    type="number"
+                    min={0}
+                    disabled={!convIsSales}
+                    placeholder="Ví dụ: 270000"
+                    value={convPrice}
+                    onChange={(e) => setConvPrice(e.target.value)}
+                  />
+                  <div className="space-y-2 pt-1">
+                    <label className="flex items-center gap-2 text-xs text-ink">
+                      <input
+                        type="checkbox"
+                        checked={convIsPurchase}
+                        onChange={(e) => setConvIsPurchase(e.target.checked)}
+                        className="h-4 w-4 rounded border-border-strong"
+                      />
+                      Cho phép dùng khi Nhập kho
+                    </label>
+                    <label className="flex items-center gap-2 text-xs text-ink">
+                      <input
+                        type="checkbox"
+                        checked={convIsSales}
+                        onChange={(e) => setConvIsSales(e.target.checked)}
+                        className="h-4 w-4 rounded border-border-strong"
+                      />
+                      Cho phép dùng khi Bán hàng (POS)
+                    </label>
+                  </div>
+                </div>
               </div>
 
-              <div className="flex flex-wrap gap-5">
-                <label className="flex items-center gap-2 text-xs text-ink">
-                  <input
-                    type="checkbox"
-                    checked={convIsPurchase}
-                    onChange={(e) => setConvIsPurchase(e.target.checked)}
-                    className="h-4 w-4 rounded border-border-strong"
-                  />
-                  Cho phép dùng khi Nhập kho
-                </label>
-                <label className="flex items-center gap-2 text-xs text-ink">
-                  <input
-                    type="checkbox"
-                    checked={convIsSales}
-                    onChange={(e) => setConvIsSales(e.target.checked)}
-                    className="h-4 w-4 rounded border-border-strong"
-                  />
-                  Cho phép dùng khi Bán hàng (POS)
-                </label>
-              </div>
+              {isAdmin && (priceHistoryQuery.data?.length ?? 0) > 0 && (
+                <div className="rounded-md border border-border bg-surface-muted/40 p-3">
+                  <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+                    Lịch sử thay đổi giá / quy đổi gần nhất
+                  </p>
+                  <div className="max-h-28 space-y-1 overflow-y-auto font-mono text-[11px]">
+                    {(priceHistoryQuery.data ?? []).map((log) => {
+                      const beforePrice = (log.before_data as { selling_price?: number | null } | null)?.selling_price;
+                      const afterPrice = (log.after_data as { selling_price?: number | null } | null)?.selling_price;
+                      return (
+                        <div key={log.id} className="flex items-center justify-between text-ink-muted">
+                          <span>{new Date(log.created_at).toLocaleString('vi-VN')}</span>
+                          <span className="text-ink">
+                            {beforePrice != null ? formatVnd(beforePrice) : 'Mới'} →{' '}
+                            <strong className="text-primary">{afterPrice != null ? formatVnd(afterPrice) : '—'}</strong>
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               <div className="flex justify-end gap-2 pt-2">
                 <Button variant="outline" onClick={() => setConvSku(null)}>

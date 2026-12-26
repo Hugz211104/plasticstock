@@ -37,6 +37,8 @@ interface PosSku {
   salesUnits: PosSalesUnit[];
 }
 
+const POS_CART_STORAGE_KEY = 'song_nguyen_pos_draft_v1';
+
 interface CartLine {
   key: string;
   sku_id: string;
@@ -44,6 +46,7 @@ interface CartLine {
   name: string;
   unit_id: string;
   unit_name: string;
+  factor_to_base: number;
   unit_price: number;
   quantity: number;
   allow_fractional: boolean;
@@ -90,7 +93,16 @@ export function PosPage() {
   const initialPrefill = (location.state as { prefill?: PosPrefillState } | null)?.prefill ?? null;
 
   const [search, setSearch] = useState('');
-  const [cart, setCart] = useState<CartLine[]>([]);
+  const [cart, setCart] = useState<CartLine[]>(() => {
+    try {
+      const raw = localStorage.getItem(POS_CART_STORAGE_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as CartLine[];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
   const [prefillSource, setPrefillSource] = useState<string | null>(null);
   const [customerId, setCustomerId] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'bank_transfer'>('cash');
@@ -102,13 +114,32 @@ export function PosPage() {
   const [reverseDoc, setReverseDoc] = useState<DocRow | null>(null);
   const [reverseReason, setReverseReason] = useState('');
 
-  // F2 keyboard shortcut to jump directly into product search
+  // Auto-save cart to localStorage so switching pages or refreshing never loses items
+  useEffect(() => {
+    try {
+      if (cart.length === 0) {
+        localStorage.removeItem(POS_CART_STORAGE_KEY);
+      } else {
+        localStorage.setItem(POS_CART_STORAGE_KEY, JSON.stringify(cart));
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [cart]);
+
+  // F2 jumps to product search; F9 triggers checkout when cart is valid
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'F2') {
         e.preventDefault();
         searchInputRef.current?.focus();
         searchInputRef.current?.select();
+      } else if (e.key === 'F9') {
+        e.preventDefault();
+        const checkoutBtn = document.getElementById('pos-checkout-btn') as HTMLButtonElement | null;
+        if (checkoutBtn && !checkoutBtn.disabled) {
+          checkoutBtn.click();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -189,6 +220,7 @@ export function PosPage() {
             name: sku.name,
             unit_id: unit.unit_id,
             unit_name: unit.unit_name,
+            factor_to_base: unit.factor_to_base,
             unit_price: unit.selling_price,
             quantity: line.quantity,
             allow_fractional: sku.allow_fractional,
@@ -210,6 +242,25 @@ export function PosPage() {
       return { skus, customers: custRes.data, custMap, recentSales: salesRes.data, store: storeRes.data };
     },
   });
+
+  const oversellSkuIds = useMemo(() => {
+    const stockMap = new Map((posDataQuery.data?.skus ?? []).map((s) => [s.id, s.stock]));
+    const demandedBySku = new Map<string, number>();
+    for (const line of cart) {
+      const baseQty = line.quantity * (line.factor_to_base || 1);
+      demandedBySku.set(line.sku_id, (demandedBySku.get(line.sku_id) ?? 0) + baseQty);
+    }
+    const exceeded = new Set<string>();
+    for (const [skuId, demanded] of demandedBySku.entries()) {
+      const available = stockMap.get(skuId) ?? 0;
+      if (demanded > available + 1e-6) {
+        exceeded.add(skuId);
+      }
+    }
+    return exceeded;
+  }, [cart, posDataQuery.data?.skus]);
+
+  const hasOversell = oversellSkuIds.size > 0;
 
   const totals = useMemo(() => {
     let subtotal = 0;
@@ -347,6 +398,7 @@ export function PosPage() {
           name: sku.name,
           unit_id: unit.unit_id,
           unit_name: unit.unit_name,
+          factor_to_base: unit.factor_to_base,
           unit_price: unit.selling_price,
           quantity: 1,
           allow_fractional: sku.allow_fractional,
@@ -465,7 +517,18 @@ export function PosPage() {
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Tìm nhanh mã SKU hoặc tên sản phẩm nhựa... (Nhấn F2)"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && filteredSkus.length === 1) {
+                  e.preventDefault();
+                  const only = filteredSkus[0];
+                  const firstUnit = only?.salesUnits[0];
+                  if (only && firstUnit && only.stock > 0) {
+                    addToCart(only, firstUnit);
+                    setSearch('');
+                  }
+                }
+              }}
+              placeholder="Tìm nhanh mã SKU hoặc tên sản phẩm... (F2 tìm · Enter thêm · F9 thanh toán)"
               className="h-11 w-full rounded-md border border-border-strong bg-surface pr-3 pl-9 text-sm text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
             />
           </div>
@@ -552,8 +615,20 @@ export function PosPage() {
                   const gross = Math.round(line.quantity * line.unit_price);
                   const disc = calcLineDiscount(gross, line.discount_type, line.discount_value);
                   const step = line.allow_fractional ? 0.5 : 1;
+                  const isOver = oversellSkuIds.has(line.sku_id);
+                  const availStock = posDataQuery.data?.skus.find((s) => s.id === line.sku_id)?.stock ?? 0;
                   return (
-                    <div key={line.key} className="rounded-md border border-border bg-surface-muted p-2.5 text-xs">
+                    <div
+                      key={line.key}
+                      className={`rounded-md border p-2.5 text-xs ${
+                        isOver ? 'border-danger bg-danger-soft/60' : 'border-border bg-surface-muted'
+                      }`}
+                    >
+                      {isOver && (
+                        <p className="mb-1.5 font-semibold text-danger">
+                          Vượt tồn kho! Hiện còn {formatQty(availStock)} (ĐV cơ bản).
+                        </p>
+                      )}
                       <div className="flex items-start justify-between gap-2">
                         <div>
                           <p className="font-medium text-ink">{line.name}</p>
@@ -774,13 +849,14 @@ export function PosPage() {
               </div>
 
               <Button
+                id="pos-checkout-btn"
                 className="w-full"
                 size="lg"
-                disabled={cart.length === 0}
+                disabled={cart.length === 0 || hasOversell}
                 isLoading={checkoutMutation.isPending}
                 onClick={() => checkoutMutation.mutate()}
               >
-                Thanh toán &amp; Ghi sổ đơn bán
+                {hasOversell ? 'Vui lòng giảm SL vượt tồn kho' : 'Thanh toán & Ghi sổ (F9)'}
               </Button>
             </div>
           </Card>
