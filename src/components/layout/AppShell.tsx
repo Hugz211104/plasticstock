@@ -22,13 +22,13 @@ export function AppShell() {
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
 
-      <div className="flex min-h-screen flex-col lg:pl-64">
+      <div className="flex min-h-screen flex-col lg:pl-64 print:pl-0">
         <Header
           title={currentNav?.label ?? 'PlastiStock'}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
         />
 
-        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
+        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 print:max-w-none print:p-0">
           <Outlet />
         </main>
       </div>

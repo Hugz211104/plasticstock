@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AuthContext, type AuthContextValue } from '@/app/providers/authContext';
+import * as supabaseMod from '@/lib/supabase';
 import { LoginPage } from '@/features/auth/LoginPage';
 import { DashboardPage } from '@/features/dashboard/DashboardPage';
 import { DataTable, type DataTableColumn } from '@/components/common/DataTable';
@@ -64,28 +65,33 @@ describe('LoginPage', () => {
 
 describe('DashboardPage', () => {
   it('shows honest error state instead of mock statistics when Supabase is not configured', async () => {
+    const spy = vi.spyOn(supabaseMod, 'getSupabaseClient').mockReturnValue(null);
     const qc = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
 
-    renderWithAuth(
-      <QueryClientProvider client={qc}>
-        <DashboardPage />
-      </QueryClientProvider>,
-      {
-        status: 'authenticated',
-        profile: {
-          id: 'u-1',
-          full_name: 'Chủ cửa hàng',
-          role: 'ADMIN',
-          is_active: true,
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
+    try {
+      renderWithAuth(
+        <QueryClientProvider client={qc}>
+          <DashboardPage />
+        </QueryClientProvider>,
+        {
+          status: 'authenticated',
+          profile: {
+            id: 'u-1',
+            full_name: 'Chủ cửa hàng',
+            role: 'ADMIN',
+            is_active: true,
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          },
         },
-      },
-    );
+      );
 
-    expect(await screen.findByRole('alert')).toBeInTheDocument();
+      expect(await screen.findByRole('alert')).toBeInTheDocument();
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 

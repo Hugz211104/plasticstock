@@ -27,6 +27,7 @@ export const queryKeys = {
   reports: ['reports'] as const,
   users: ['user-profiles'] as const,
   auditLogs: ['audit-logs'] as const,
+  storeSettings: ['store-settings'] as const,
 };
 
 export interface DraftLineInput {

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Eye, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { Banknote, Eye, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { createAndPostStockDocument, queryKeys, requireSupabase } from '@/lib/api';
 import { createIdempotencyKey } from '@/lib/idempotency';
 import { mapAppError } from '@/lib/errors';
@@ -46,6 +46,10 @@ export function ReceiptsPage() {
   const [detailDoc, setDetailDoc] = useState<DocRow | null>(null);
   const [reverseDoc, setReverseDoc] = useState<DocRow | null>(null);
   const [reverseReason, setReverseReason] = useState('');
+  const [payDoc, setPayDoc] = useState<DocRow | null>(null);
+  const [paySupplierAmt, setPaySupplierAmt] = useState('');
+  const [paySupplierMethod, setPaySupplierMethod] = useState('bank_transfer');
+  const [paySupplierNote, setPaySupplierNote] = useState('');
 
   // Form state
   const [supplierId, setSupplierId] = useState('');
@@ -197,6 +201,37 @@ export function ReceiptsPage() {
     },
   });
 
+  const paySupplierMutation = useMutation({
+    mutationFn: async () => {
+      if (!payDoc) return;
+      const amount = Math.round(Number(paySupplierAmt));
+      if (!Number.isFinite(amount) || amount <= 0) {
+        throw new Error('Số tiền chi trả nhà cung cấp phải lớn hơn 0.');
+      }
+      const supabase = requireSupabase();
+      const { error } = await supabase.rpc('record_payment', {
+        p_document_id: payDoc.id,
+        p_amount: amount,
+        p_payment_method: paySupplierMethod,
+        p_idempotency_key: createIdempotencyKey(),
+        p_note: paySupplierNote.trim() || null,
+      });
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.documents('receive') });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.customers });
+      toast.success('Đã ghi nhận chi trả công nợ nhà cung cấp.');
+      setPayDoc(null);
+      setPaySupplierAmt('');
+      setPaySupplierNote('');
+    },
+    onError: (err) => {
+      const msg = err instanceof Error && !('code' in err) ? err.message : mapAppError(err).userMessage;
+      toast.error(msg);
+    },
+  });
+
   const estimatedTotal = lines.reduce((sum, l) => {
     const q = Number(l.quantity) || 0;
     const p = Number(l.unit_price) || 0;
@@ -281,6 +316,20 @@ export function ReceiptsPage() {
             <Eye className="h-3.5 w-3.5" aria-hidden="true" />
             Xem
           </Button>
+          {isAdmin && r.status === 'posted' && (r.payment_status === 'unpaid' || r.payment_status === 'partial') && (
+            <Button
+              size="sm"
+              onClick={() => {
+                setPayDoc(r);
+                setPaySupplierAmt(String(Math.max(0, r.total_amount - r.paid_amount)));
+                setPaySupplierMethod('bank_transfer');
+                setPaySupplierNote('');
+              }}
+            >
+              <Banknote className="h-3.5 w-3.5" aria-hidden="true" />
+              Trả nợ
+            </Button>
+          )}
           {isAdmin && r.status === 'posted' && (
             <Button size="sm" variant="ghost" onClick={() => setReverseDoc(r)}>
               <RotateCcw className="h-3.5 w-3.5 text-danger" aria-hidden="true" />
@@ -549,6 +598,64 @@ export function ReceiptsPage() {
               </div>
             )}
           </div>
+        )}
+      </Modal>
+
+      {/* Pay Supplier Modal */}
+      <Modal
+        open={Boolean(payDoc)}
+        onClose={() => setPayDoc(null)}
+        title={payDoc ? `Trả công nợ NCC — ${payDoc.doc_number}` : 'Trả công nợ NCC'}
+      >
+        {payDoc && (
+          <form
+            className="space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              paySupplierMutation.mutate();
+            }}
+          >
+            <div className="rounded-md border border-border bg-surface-muted p-3 text-xs">
+              <p>
+                Còn phải trả NCC:{' '}
+                <strong className="font-mono text-warning">
+                  {formatVnd(Math.max(0, payDoc.total_amount - payDoc.paid_amount))}
+                </strong>
+              </p>
+            </div>
+            <Input
+              label="Số tiền chi trả (VND)"
+              type="number"
+              min={1}
+              max={Math.max(0, payDoc.total_amount - payDoc.paid_amount)}
+              required
+              value={paySupplierAmt}
+              onChange={(e) => setPaySupplierAmt(e.target.value)}
+            />
+            <Select
+              label="Phương thức thanh toán"
+              value={paySupplierMethod}
+              onChange={(e) => setPaySupplierMethod(e.target.value)}
+              options={[
+                { value: 'bank_transfer', label: 'Chuyển khoản' },
+                { value: 'cash', label: 'Tiền mặt' },
+              ]}
+            />
+            <Input
+              label="Ghi chú"
+              placeholder="Chuyển khoản đợt 2 cho NCC..."
+              value={paySupplierNote}
+              onChange={(e) => setPaySupplierNote(e.target.value)}
+            />
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setPayDoc(null)}>
+                Hủy
+              </Button>
+              <Button type="submit" isLoading={paySupplierMutation.isPending}>
+                Xác nhận chi trả
+              </Button>
+            </div>
+          </form>
         )}
       </Modal>
 

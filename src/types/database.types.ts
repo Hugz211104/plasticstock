@@ -436,6 +436,32 @@ export interface Database {
         Update: never;
         Relationships: [];
       };
+      store_settings: {
+        Row: {
+          id: number;
+          store_name: string;
+          phone: string | null;
+          address: string | null;
+          receipt_footer: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: number;
+          store_name: string;
+          phone?: string | null;
+          address?: string | null;
+          receipt_footer?: string;
+          updated_at?: string;
+        };
+        Update: {
+          store_name?: string;
+          phone?: string | null;
+          address?: string | null;
+          receipt_footer?: string;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
     };
     Views: Record<string, never>;
     Functions: {

@@ -26,11 +26,17 @@ export function UsersPage() {
   const queryClient = useQueryClient();
   const toast = useToast();
 
-  const [tab, setTab] = useState<'users' | 'audit'>('users');
+  const [tab, setTab] = useState<'users' | 'audit' | 'store'>('users');
   const [editing, setEditing] = useState<ProfileRow | null>(null);
   const [fullName, setFullName] = useState('');
   const [role, setRole] = useState<UserRole>('SALES');
   const [isActive, setIsActive] = useState(true);
+
+  const [storeName, setStoreName] = useState('');
+  const [storePhone, setStorePhone] = useState('');
+  const [storeAddress, setStoreAddress] = useState('');
+  const [receiptFooter, setReceiptFooter] = useState('');
+  const [storeLoaded, setStoreLoaded] = useState(false);
 
   const usersQuery = useQuery({
     queryKey: queryKeys.users,
@@ -57,6 +63,54 @@ export function UsersPage() {
         .limit(150);
       if (error) throw error;
       return data;
+    },
+  });
+
+  const storeQuery = useQuery({
+    queryKey: queryKeys.storeSettings,
+    enabled: tab === 'store',
+    queryFn: async () => {
+      const supabase = requireSupabase();
+      const { data, error } = await supabase
+        .from('store_settings')
+        .select('*')
+        .eq('id', 1)
+        .maybeSingle();
+      if (error) throw error;
+      if (data && !storeLoaded) {
+        setStoreName(data.store_name);
+        setStorePhone(data.phone ?? '');
+        setStoreAddress(data.address ?? '');
+        setReceiptFooter(data.receipt_footer);
+        setStoreLoaded(true);
+      }
+      return data;
+    },
+  });
+
+  const saveStoreMutation = useMutation({
+    mutationFn: async () => {
+      if (!storeName.trim()) throw new Error('Tên cửa hàng không được để trống.');
+      const supabase = requireSupabase();
+      const { error } = await supabase
+        .from('store_settings')
+        .update({
+          store_name: storeName.trim(),
+          phone: storePhone.trim() || null,
+          address: storeAddress.trim() || null,
+          receipt_footer: receiptFooter.trim() || 'Cảm ơn quý khách — Hẹn gặp lại!',
+        })
+        .eq('id', 1);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.storeSettings });
+      void queryClient.invalidateQueries({ queryKey: ['pos-catalog'] });
+      toast.success('Đã lưu thông tin cửa hàng in trên hóa đơn 80mm.');
+    },
+    onError: (err) => {
+      const msg = err instanceof Error && !('code' in err) ? err.message : mapAppError(err).userMessage;
+      toast.error(msg);
     },
   });
 
@@ -214,6 +268,15 @@ export function UsersPage() {
         >
           Nhật ký kiểm toán (150 dòng gần nhất)
         </button>
+        <button
+          type="button"
+          onClick={() => setTab('store')}
+          className={`border-b-2 px-4 py-2 text-sm font-medium cursor-pointer ${
+            tab === 'store' ? 'border-primary text-primary' : 'border-transparent text-ink-muted hover:text-ink'
+          }`}
+        >
+          Thông tin cửa hàng (In 80mm)
+        </button>
       </div>
 
       {tab === 'users' ? (
@@ -238,7 +301,7 @@ export function UsersPage() {
             />
           )}
         </Card>
-      ) : (
+      ) : tab === 'audit' ? (
         <Card padding="sm">
           {auditQuery.isLoading ? (
             <LoadingState label="Đang tải nhật ký kiểm toán..." />
@@ -255,6 +318,56 @@ export function UsersPage() {
               emptyTitle="Chưa có nhật ký kiểm toán"
               emptyDescription="Mọi thay đổi danh mục, ghi sổ chứng từ, thanh toán và đảo phiếu đều được lưu tự động."
             />
+          )}
+        </Card>
+      ) : (
+        <Card padding="md">
+          {storeQuery.isLoading ? (
+            <LoadingState label="Đang tải thông tin cửa hàng..." />
+          ) : storeQuery.isError ? (
+            <ErrorState
+              message={mapAppError(storeQuery.error).userMessage}
+              onRetry={() => void storeQuery.refetch()}
+            />
+          ) : (
+            <form
+              className="max-w-xl space-y-4"
+              onSubmit={(e) => {
+                e.preventDefault();
+                saveStoreMutation.mutate();
+              }}
+            >
+              <Input
+                label="Tên cửa hàng (hiển thị trên đầu hóa đơn 80mm)"
+                required
+                placeholder="Cửa hàng Nhựa Gia Dụng Minh Anh"
+                value={storeName}
+                onChange={(e) => setStoreName(e.target.value)}
+              />
+              <Input
+                label="Số điện thoại liên hệ"
+                placeholder="0909 xxx xxx"
+                value={storePhone}
+                onChange={(e) => setStorePhone(e.target.value)}
+              />
+              <Input
+                label="Địa chỉ cửa hàng"
+                placeholder="Số nhà, đường, quận/huyện..."
+                value={storeAddress}
+                onChange={(e) => setStoreAddress(e.target.value)}
+              />
+              <Input
+                label="Lời cảm ơn cuối hóa đơn"
+                placeholder="Cảm ơn quý khách — Hẹn gặp lại!"
+                value={receiptFooter}
+                onChange={(e) => setReceiptFooter(e.target.value)}
+              />
+              <div className="pt-2">
+                <Button type="submit" isLoading={saveStoreMutation.isPending}>
+                  Lưu thông tin cửa hàng
+                </Button>
+              </div>
+            </form>
           )}
         </Card>
       )}

@@ -93,7 +93,7 @@ export function PosPage() {
     queryKey: ['pos-catalog'],
     queryFn: async () => {
       const supabase = requireSupabase();
-      const [skusRes, convRes, unitsRes, balRes, custRes, salesRes] = await Promise.all([
+      const [skusRes, convRes, unitsRes, balRes, custRes, salesRes, storeRes] = await Promise.all([
         supabase.from('product_skus').select('id, sku_code, name, base_unit_id').eq('is_active', true).order('sku_code'),
         supabase.from('sku_unit_conversions').select('*').eq('is_active', true).eq('is_sales_unit', true),
         supabase.from('units').select('id, name'),
@@ -105,6 +105,7 @@ export function PosPage() {
           .eq('doc_type', 'sale')
           .order('created_at', { ascending: false })
           .limit(20),
+        supabase.from('store_settings').select('*').eq('id', 1).maybeSingle(),
       ]);
 
       if (skusRes.error) throw skusRes.error;
@@ -113,6 +114,7 @@ export function PosPage() {
       if (balRes.error) throw balRes.error;
       if (custRes.error) throw custRes.error;
       if (salesRes.error) throw salesRes.error;
+      if (storeRes.error) throw storeRes.error;
 
       const unitMap = new Map(unitsRes.data.map((u) => [u.id, u.name]));
       const balMap = new Map(balRes.data.map((b) => [b.sku_id, Number(b.quantity_on_hand)]));
@@ -141,7 +143,7 @@ export function PosPage() {
         })
         .filter((s) => s.salesUnits.length > 0);
 
-      return { skus, customers: custRes.data, custMap, recentSales: salesRes.data };
+      return { skus, customers: custRes.data, custMap, recentSales: salesRes.data, store: storeRes.data };
     },
   });
 
@@ -301,14 +303,51 @@ export function PosPage() {
     );
   }
 
+  const openReprintReceipt = async (doc: DocRow) => {
+    try {
+      const supabase = requireSupabase();
+      const { data: items, error } = await supabase
+        .from('stock_document_items')
+        .select('*')
+        .eq('document_id', doc.id);
+      if (error) throw error;
+
+      setReceipt({
+        doc_number: doc.doc_number,
+        created_at: doc.posted_at ?? doc.created_at,
+        customer_name: doc.customer_id ? posDataQuery.data?.custMap.get(doc.customer_id) ?? 'Khách hàng' : 'Khách lẻ',
+        payment_method: doc.payment_status === 'paid' ? 'Đã thanh toán' : doc.payment_status === 'partial' ? 'Thanh toán một phần' : 'Công nợ',
+        subtotal: doc.subtotal_amount,
+        discount_total: doc.line_discount_total,
+        total: doc.total_amount,
+        paid_amount: doc.paid_amount,
+        lines: (items ?? []).map((item) => ({
+          name: item.product_name_snapshot ?? '—',
+          unit_name: item.unit_name_snapshot ?? '—',
+          quantity: Number(item.entered_quantity),
+          unit_price: item.unit_price_snapshot ?? 0,
+          discount_amount: item.discount_amount,
+          line_total: item.line_total,
+        })),
+      });
+    } catch (err) {
+      toast.error(mapAppError(err).userMessage);
+    }
+  };
+
+  const storeName = posDataQuery.data?.store?.store_name || 'PlastiStock';
+  const storePhone = posDataQuery.data?.store?.phone || '';
+  const storeAddress = posDataQuery.data?.store?.address || '';
+  const storeFooter = posDataQuery.data?.store?.receipt_footer || 'Cảm ơn quý khách — Hẹn gặp lại!';
+
   return (
     <div className="space-y-5">
-      <div>
+      <div className="print:hidden">
         <p className="font-mono text-[11px] uppercase tracking-widest text-ink-muted">Bán hàng tại quầy</p>
         <h1 className="mt-1 text-2xl font-semibold tracking-tight text-ink">POS Bán hàng & In hóa đơn 80mm</h1>
       </div>
 
-      <div className="grid gap-5 lg:grid-cols-12">
+      <div className="grid gap-5 lg:grid-cols-12 print:hidden">
         {/* Left: Product picker */}
         <div className="space-y-3 lg:col-span-7">
           <div className="relative">
@@ -566,7 +605,7 @@ export function PosPage() {
       </div>
 
       {/* Recent Sales */}
-      <Card padding="sm">
+      <Card padding="sm" className="print:hidden">
         <h2 className="mb-3 text-sm font-semibold text-ink">20 đơn bán hàng gần nhất</h2>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
@@ -597,12 +636,18 @@ export function PosPage() {
                   </td>
                   <td className="px-3 py-2 font-mono text-ink-muted">{formatDateTime(doc.created_at)}</td>
                   <td className="px-3 py-2 text-right">
-                    {isAdmin && doc.status === 'posted' && (
-                      <Button size="sm" variant="ghost" onClick={() => setReverseDoc(doc)}>
-                        <RotateCcw className="h-3.5 w-3.5 text-danger" aria-hidden="true" />
-                        Đảo đơn
+                    <div className="flex justify-end gap-1">
+                      <Button size="sm" variant="outline" onClick={() => void openReprintReceipt(doc)}>
+                        <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                        In lại
                       </Button>
-                    )}
+                      {isAdmin && doc.status === 'posted' && (
+                        <Button size="sm" variant="ghost" onClick={() => setReverseDoc(doc)}>
+                          <RotateCcw className="h-3.5 w-3.5 text-danger" aria-hidden="true" />
+                          Đảo đơn
+                        </Button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -611,79 +656,139 @@ export function PosPage() {
         </div>
       </Card>
 
-      {/* 80mm Thermal Receipt Modal */}
-      <Modal
-        open={Boolean(receipt)}
-        onClose={() => setReceipt(null)}
-        title="Hóa đơn bán hàng (Khổ in nhiệt 80mm)"
-        size="sm"
-      >
-        {receipt && (
-          <div className="space-y-4">
-            <div className="mx-auto w-[302px] rounded border border-dashed border-border-strong bg-white p-4 font-mono text-[11px] text-black">
-              <div className="border-b border-dashed border-black/40 pb-2 text-center">
-                <p className="text-sm font-bold">PLASTISTOCK</p>
-                <p>Cửa hàng Nhựa Gia Dụng</p>
-                <p className="mt-1 font-semibold">PHIẾU BÁN HÀNG {receipt.doc_number}</p>
-                <p>{formatDateTime(receipt.created_at)}</p>
-              </div>
-              <div className="border-b border-dashed border-black/40 py-2">
-                <p>Khách: {receipt.customer_name}</p>
-                <p>TT: {receipt.payment_method}</p>
-              </div>
-              <div className="space-y-1.5 border-b border-dashed border-black/40 py-2">
-                {receipt.lines.map((l, idx) => (
-                  <div key={idx}>
-                    <p className="font-semibold">{l.name}</p>
-                    <div className="flex justify-between">
-                      <span>
-                        {formatQty(l.quantity)} {l.unit_name} × {formatVnd(l.unit_price)}
-                      </span>
-                      <span>{formatVnd(l.line_total)}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <div className="space-y-1 pt-2">
-                <div className="flex justify-between">
-                  <span>Tạm tính:</span>
-                  <span>{formatVnd(receipt.subtotal)}</span>
-                </div>
-                {receipt.discount_total > 0 && (
-                  <div className="flex justify-between">
-                    <span>Chiết khấu:</span>
-                    <span>-{formatVnd(receipt.discount_total)}</span>
-                  </div>
-                )}
-                <div className="flex justify-between text-xs font-bold">
-                  <span>TỔNG CỘNG:</span>
-                  <span>{formatVnd(receipt.total)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>Đã thanh toán:</span>
-                  <span>{formatVnd(receipt.paid_amount)}</span>
-                </div>
-                {receipt.total - receipt.paid_amount > 0 && (
-                  <div className="flex justify-between font-semibold">
-                    <span>Còn nợ:</span>
-                    <span>{formatVnd(receipt.total - receipt.paid_amount)}</span>
-                  </div>
-                )}
-              </div>
-              <p className="mt-3 text-center text-[10px]">Cảm ơn quý khách — Hẹn gặp lại!</p>
-            </div>
-            <div className="flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setReceipt(null)}>
-                Đóng
-              </Button>
-              <Button onClick={() => window.print()}>
-                <Printer className="h-4 w-4" aria-hidden="true" />
-                In hóa đơn 80mm
-              </Button>
-            </div>
+      {/* Dedicated 80mm print-only sheet */}
+      {receipt && (
+        <div className="hidden print:block print:w-[72mm] print:mx-auto font-mono text-[11px] text-black">
+          <div className="border-b border-dashed border-black pb-2 text-center">
+            <p className="text-sm font-bold uppercase">{storeName}</p>
+            {storeAddress && <p className="text-[10px]">{storeAddress}</p>}
+            {storePhone && <p className="text-[10px]">ĐT: {storePhone}</p>}
+            <p className="mt-1 font-semibold">PHIẾU BÁN HÀNG {receipt.doc_number}</p>
+            <p>{formatDateTime(receipt.created_at)}</p>
           </div>
-        )}
-      </Modal>
+          <div className="border-b border-dashed border-black py-1.5">
+            <p>Khách: {receipt.customer_name}</p>
+            <p>TT: {receipt.payment_method}</p>
+          </div>
+          <div className="space-y-1.5 border-b border-dashed border-black py-1.5">
+            {receipt.lines.map((l, idx) => (
+              <div key={idx}>
+                <p className="font-semibold">{l.name}</p>
+                <div className="flex justify-between">
+                  <span>
+                    {formatQty(l.quantity)} {l.unit_name} × {formatVnd(l.unit_price)}
+                  </span>
+                  <span>{formatVnd(l.line_total)}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="space-y-1 pt-1.5">
+            <div className="flex justify-between">
+              <span>Tạm tính:</span>
+              <span>{formatVnd(receipt.subtotal)}</span>
+            </div>
+            {receipt.discount_total > 0 && (
+              <div className="flex justify-between">
+                <span>Chiết khấu:</span>
+                <span>-{formatVnd(receipt.discount_total)}</span>
+              </div>
+            )}
+            <div className="flex justify-between text-xs font-bold">
+              <span>TỔNG CỘNG:</span>
+              <span>{formatVnd(receipt.total)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>Đã thanh toán:</span>
+              <span>{formatVnd(receipt.paid_amount)}</span>
+            </div>
+            {receipt.total - receipt.paid_amount > 0 && (
+              <div className="flex justify-between font-semibold">
+                <span>Còn nợ:</span>
+                <span>{formatVnd(receipt.total - receipt.paid_amount)}</span>
+              </div>
+            )}
+          </div>
+          <p className="mt-3 text-center text-[10px]">{storeFooter}</p>
+        </div>
+      )}
+
+      {/* 80mm Thermal Receipt Modal (screen preview; hidden when printing) */}
+      <div className="print:hidden">
+        <Modal
+          open={Boolean(receipt)}
+          onClose={() => setReceipt(null)}
+          title="Hóa đơn bán hàng (Khổ in nhiệt 80mm)"
+          size="sm"
+        >
+          {receipt && (
+            <div className="space-y-4">
+              <div className="mx-auto w-[302px] rounded border border-dashed border-border-strong bg-white p-4 font-mono text-[11px] text-black">
+                <div className="border-b border-dashed border-black/40 pb-2 text-center">
+                  <p className="text-sm font-bold uppercase">{storeName}</p>
+                  {storeAddress && <p className="text-[10px]">{storeAddress}</p>}
+                  {storePhone && <p className="text-[10px]">ĐT: {storePhone}</p>}
+                  <p className="mt-1 font-semibold">PHIẾU BÁN HÀNG {receipt.doc_number}</p>
+                  <p>{formatDateTime(receipt.created_at)}</p>
+                </div>
+                <div className="border-b border-dashed border-black/40 py-2">
+                  <p>Khách: {receipt.customer_name}</p>
+                  <p>TT: {receipt.payment_method}</p>
+                </div>
+                <div className="space-y-1.5 border-b border-dashed border-black/40 py-2">
+                  {receipt.lines.map((l, idx) => (
+                    <div key={idx}>
+                      <p className="font-semibold">{l.name}</p>
+                      <div className="flex justify-between">
+                        <span>
+                          {formatQty(l.quantity)} {l.unit_name} × {formatVnd(l.unit_price)}
+                        </span>
+                        <span>{formatVnd(l.line_total)}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="space-y-1 pt-2">
+                  <div className="flex justify-between">
+                    <span>Tạm tính:</span>
+                    <span>{formatVnd(receipt.subtotal)}</span>
+                  </div>
+                  {receipt.discount_total > 0 && (
+                    <div className="flex justify-between">
+                      <span>Chiết khấu:</span>
+                      <span>-{formatVnd(receipt.discount_total)}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between text-xs font-bold">
+                    <span>TỔNG CỘNG:</span>
+                    <span>{formatVnd(receipt.total)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Đã thanh toán:</span>
+                    <span>{formatVnd(receipt.paid_amount)}</span>
+                  </div>
+                  {receipt.total - receipt.paid_amount > 0 && (
+                    <div className="flex justify-between font-semibold">
+                      <span>Còn nợ:</span>
+                      <span>{formatVnd(receipt.total - receipt.paid_amount)}</span>
+                    </div>
+                  )}
+                </div>
+                <p className="mt-3 text-center text-[10px]">{storeFooter}</p>
+              </div>
+              <div className="flex justify-end gap-2">
+                <Button variant="outline" onClick={() => setReceipt(null)}>
+                  Đóng
+                </Button>
+                <Button onClick={() => window.print()}>
+                  <Printer className="h-4 w-4" aria-hidden="true" />
+                  In hóa đơn 80mm
+                </Button>
+              </div>
+            </div>
+          )}
+        </Modal>
+      </div>
 
       <Modal
         open={Boolean(reverseDoc)}
