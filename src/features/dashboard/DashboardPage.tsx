@@ -119,7 +119,7 @@ export function DashboardPage() {
             Xin chào, {profile?.full_name ?? 'Nhân viên'}
           </h1>
           <p className="mt-1 text-sm text-ink-muted">
-            Tình hình kinh doanh và tồn kho thực tế của cửa hàng nhựa PlastiStock.
+            Tình hình kinh doanh và tồn kho thực tế của cửa hàng đồ nhựa dùng 1 lần Song Nguyên.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">

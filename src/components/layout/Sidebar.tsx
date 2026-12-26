@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { NavLink } from 'react-router';
-import { Boxes, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { cn } from '@/utils/cn';
 import { hasAnyRole, type UserRole } from '@/types/auth';
 import { NAV_ITEMS, NAV_SECTIONS, type NavItem } from '@/components/layout/navigation';
@@ -24,13 +24,13 @@ function SidebarContent({
 
   return (
     <div className="flex h-full flex-col bg-rail">
-      <div className="flex h-16 items-center gap-3 border-b border-border px-5">
-        <div className="flex h-8 w-8 items-center justify-center rounded-md bg-panel-dark text-white">
-          <Boxes className="h-4 w-4" aria-hidden="true" />
+      <div className="flex h-16 items-center gap-3 border-b border-border bg-panel-dark px-5 text-white">
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-brand-gold/80 bg-brand-red text-xs font-bold tracking-tight text-white">
+          SN
         </div>
         <div className="min-w-0">
-          <p className="truncate text-sm font-bold tracking-tight text-ink">PlastiStock</p>
-          <p className="truncate font-mono text-[10px] uppercase tracking-wider text-ink-muted">Kho nhựa · v1.0</p>
+          <p className="truncate text-sm font-bold tracking-tight text-white">SONG NGUYÊN</p>
+          <p className="truncate font-mono text-[10px] uppercase tracking-wider text-emerald-200/80">Đồ nhựa 1 lần · Nha Trang</p>
         </div>
       </div>
 
@@ -75,8 +75,9 @@ function SidebarContent({
         })}
       </nav>
 
-      <div className="border-t border-border px-5 py-3.5 font-mono text-[11px] text-ink-muted">
-        Admin · Bán hàng · Kho
+      <div className="border-t border-border px-5 py-3 text-[11px] text-ink-muted space-y-0.5">
+        <p className="font-mono font-medium text-ink">0934.783.971 · 0799.497.217</p>
+        <p className="truncate text-[10px]">1416 Đường 23/10, Nha Trang</p>
       </div>
     </div>
   );

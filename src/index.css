@@ -1,26 +1,28 @@
 @import "tailwindcss";
 
 @theme {
-  /* Anti-slop industrial ledger palette (dealt: mint-pink-accounts) */
-  --color-canvas: #f8f8f8;
-  --color-rail: #f1f1ef;
+  /* Song Nguyên — Nha Trang disposable plastic store palette */
+  --color-canvas: #f6f7f5;
+  --color-rail: #eef1ee;
   --color-surface: #ffffff;
-  --color-surface-muted: #efefef;
-  --color-border: #dcdcdc;
-  --color-border-strong: #bdbdbd;
-  --color-ink: #0a0a0a;
-  --color-ink-muted: #525252;
-  --color-ink-inverse: #f8f8f8;
-  --color-panel-dark: #111613;
+  --color-surface-muted: #f0f2ef;
+  --color-border: #d8ded8;
+  --color-border-strong: #b9c4ba;
+  --color-ink: #0f1a13;
+  --color-ink-muted: #4b5b50;
+  --color-ink-inverse: #f4faf6;
+  --color-panel-dark: #0a361d;
 
-  /* Utilitarian forest green accent */
-  --color-primary: #1f6b3a;
-  --color-primary-hover: #18552e;
-  --color-primary-soft: #e6f2ea;
+  /* Signboard forest green + red/gold brand highlights */
+  --color-primary: #0f7a3e;
+  --color-primary-hover: #0b5d2f;
+  --color-primary-soft: #e6f4ec;
+  --color-brand-red: #d92d20;
+  --color-brand-gold: #f5b700;
 
-  /* Semantic statuses (muted editorial contrast, zero neon) */
+  /* Semantic statuses */
   --color-success: #166534;
-  --color-success-soft: #e6f2ea;
+  --color-success-soft: #e6f4ec;
   --color-warning: #92400e;
   --color-warning-soft: #fef3c7;
   --color-danger: #991b1b;

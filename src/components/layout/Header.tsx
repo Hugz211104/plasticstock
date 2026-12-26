@@ -36,6 +36,14 @@ export function Header({ title, onOpenMobileMenu }: HeaderProps) {
 
   const displayName = profile?.full_name || user?.email || 'Tài khoản nội bộ';
   const accountLabel = profile ? ROLE_LABELS[profile.role] : 'Chưa gán vai trò';
+  const roleTone =
+    !profile?.is_active
+      ? 'warning'
+      : profile.role === 'ADMIN'
+        ? 'primary'
+        : profile.role === 'SALES'
+          ? 'info'
+          : 'warning';
 
   const handlePasswordChange = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -86,7 +94,7 @@ export function Header({ title, onOpenMobileMenu }: HeaderProps) {
         <div className="flex items-center gap-2 sm:gap-3">
           <div className="hidden text-right sm:block">
             <p className="max-w-44 truncate text-sm font-medium text-ink">{displayName}</p>
-            <Badge tone={profile?.is_active ? 'primary' : 'warning'}>{accountLabel}</Badge>
+            <Badge tone={roleTone}>{accountLabel}</Badge>
           </div>
 
           <Button

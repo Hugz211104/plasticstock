@@ -335,10 +335,10 @@ export function PosPage() {
     }
   };
 
-  const storeName = posDataQuery.data?.store?.store_name || 'PlastiStock';
-  const storePhone = posDataQuery.data?.store?.phone || '';
-  const storeAddress = posDataQuery.data?.store?.address || '';
-  const storeFooter = posDataQuery.data?.store?.receipt_footer || 'Cảm ơn quý khách — Hẹn gặp lại!';
+  const storeName = posDataQuery.data?.store?.store_name || 'SONG NGUYÊN — ĐỒ NHỰA DÙNG 1 LẦN';
+  const storePhone = posDataQuery.data?.store?.phone || '0934.783.971 - 0799.497.217';
+  const storeAddress = posDataQuery.data?.store?.address || 'Số 1416, Đường 23/10, TP. Nha Trang, Khánh Hòa';
+  const storeFooter = posDataQuery.data?.store?.receipt_footer || 'Cảm ơn quý khách đã ủng hộ Song Nguyên!';
 
   return (
     <div className="space-y-5">
