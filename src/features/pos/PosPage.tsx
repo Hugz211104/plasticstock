@@ -16,6 +16,7 @@ import { LoadingState } from '@/components/common/LoadingState';
 import { ErrorState } from '@/components/common/ErrorState';
 import { formatDateTime, formatQty, formatVnd } from '@/utils/format';
 import { buildVietQrUrl } from '@/utils/vietqr';
+import { BRAND } from '@/lib/branding';
 import type { CustomerGroup, Database, DiscountType } from '@/types/database.types';
 import type { PosPrefillState } from '@/features/orders/OrdersPage';
 
@@ -587,10 +588,10 @@ export function PosPage() {
     }
   };
 
-  const storeName = posDataQuery.data?.store?.store_name || 'SONG NGUYÊN — ĐỒ NHỰA DÙNG 1 LẦN';
-  const storePhone = posDataQuery.data?.store?.phone || '0934.783.971 - 0799.497.217';
-  const storeAddress = posDataQuery.data?.store?.address || 'Số 1416, Đường 23/10, TP. Nha Trang, Khánh Hòa';
-  const storeFooter = posDataQuery.data?.store?.receipt_footer || 'Cảm ơn quý khách đã ủng hộ Song Nguyên!';
+  const storeName = posDataQuery.data?.store?.store_name || BRAND.name;
+  const storePhone = posDataQuery.data?.store?.phone || BRAND.phone;
+  const storeAddress = posDataQuery.data?.store?.address || BRAND.address;
+  const storeFooter = posDataQuery.data?.store?.receipt_footer || BRAND.receiptFooter;
   const bankCode = posDataQuery.data?.store?.bank_code ?? null;
   const bankAccountNo = posDataQuery.data?.store?.bank_account_no ?? null;
   const bankAccountName = posDataQuery.data?.store?.bank_account_name ?? null;
@@ -719,9 +720,12 @@ export function PosPage() {
                   e.preventDefault();
                   const only = filteredSkus[0];
                   const firstUnit = only?.salesUnits[0];
-                  if (only && firstUnit && only.stock > 0) {
+                  const unitPrice = firstUnit ? resolveUnitPrice(firstUnit, activeCustomerGroup) : 0;
+                  if (only && firstUnit && only.stock > 0 && unitPrice > 0) {
                     addToCart(only, firstUnit);
                     setSearch('');
+                  } else if (only && firstUnit && unitPrice <= 0) {
+                    toast.error('Sản phẩm này chưa có giá bán. Vui lòng cập nhật trong mục Sản phẩm.');
                   }
                 }
               }}
@@ -760,20 +764,33 @@ export function PosPage() {
                       <p className="mt-1 text-sm font-semibold text-ink">{sku.name}</p>
                     </div>
                     <div className="flex flex-wrap gap-1.5">
-                      {sku.salesUnits.map((u) => (
-                        <button
-                          key={u.unit_id}
-                          type="button"
-                          disabled={sku.stock <= 0}
-                          onClick={() => addToCart(sku, u)}
-                          className="rounded border border-border-strong bg-surface-muted px-2.5 py-1.5 text-left text-xs transition-colors hover:border-primary hover:bg-primary-soft disabled:opacity-40 cursor-pointer"
-                        >
-                          <span className="font-medium text-ink">{u.unit_name}</span>{' '}
-                          <span className="font-mono font-semibold text-primary">
-                            {formatVnd(resolveUnitPrice(u, activeCustomerGroup))}
-                          </span>
-                        </button>
-                      ))}
+                      {sku.salesUnits.map((u) => {
+                        const unitPrice = resolveUnitPrice(u, activeCustomerGroup);
+                        const missingPrice = unitPrice <= 0;
+                        return (
+                          <button
+                            key={u.unit_id}
+                            type="button"
+                            disabled={sku.stock <= 0 || missingPrice}
+                            title={
+                              missingPrice
+                                ? 'Vui lòng cấu hình giá bán trong mục Sản phẩm trước khi bán'
+                                : undefined
+                            }
+                            onClick={() => addToCart(sku, u)}
+                            className="rounded border border-border-strong bg-surface-muted px-2.5 py-1.5 text-left text-xs transition-colors hover:border-primary hover:bg-primary-soft disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+                          >
+                            <span className="font-medium text-ink">{u.unit_name}</span>{' '}
+                            {missingPrice ? (
+                              <span className="font-medium text-danger">Chưa đặt giá</span>
+                            ) : (
+                              <span className="font-mono font-semibold text-primary">
+                                {formatVnd(unitPrice)}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
                     </div>
                   </Card>
                 );

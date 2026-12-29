@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router';
 import {
   ArrowDownToLine,
@@ -15,6 +15,7 @@ import { Sidebar } from '@/components/layout/Sidebar';
 import { Header } from '@/components/layout/Header';
 import { NAV_ITEMS } from '@/components/layout/navigation';
 import { useAuth } from '@/hooks/useAuth';
+import { useStoreSettings } from '@/hooks/useStoreSettings';
 import { cn } from '@/utils/cn';
 import type { UserRole } from '@/types/auth';
 
@@ -48,7 +49,12 @@ const MOBILE_TABS_BY_ROLE: Record<UserRole, readonly MobileTab[]> = {
 export function AppShell() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const { profile } = useAuth();
+  const { storeName } = useStoreSettings();
   const { pathname } = useLocation();
+
+  useEffect(() => {
+    document.title = `${storeName} — Quản lý kho & bán hàng`;
+  }, [storeName]);
 
   const currentNav = NAV_ITEMS.find((item) =>
     item.to === '/' ? pathname === '/' : pathname.startsWith(item.to),
@@ -65,15 +71,8 @@ export function AppShell() {
       />
 
       <div className="flex min-h-screen flex-col lg:pl-64 print:pl-0">
-        <div
-          role="status"
-          className="border-b border-warning/30 bg-warning-soft px-4 py-2 text-center text-xs font-medium text-warning print:hidden"
-        >
-          Web đang trong trạng thái demo — mọi dữ liệu sẽ được đặt lại sau khi chính thức hoạt động.
-        </div>
-
         <Header
-          title={currentNav?.label ?? 'Song Nguyên'}
+          title={currentNav?.label ?? storeName}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
         />
 

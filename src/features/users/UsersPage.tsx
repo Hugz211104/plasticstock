@@ -458,7 +458,7 @@ export function UsersPage() {
                 label="Số điện thoại"
                 type="tel"
                 inputMode="numeric"
-                placeholder="0934783971"
+                placeholder="0901234567"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value.replace(/[^0-9\s.-]/g, ''))}
               />

@@ -33,17 +33,19 @@ supabase/                # migrations/, functions/, tests/ (chờ Phase 2 + Dock
 tests/                   # Bộ kiểm thử Vitest & React Testing Library
 ```
 
-## Chính sách quyền truy cập MVP (Cập nhật theo Business Baseline)
+## Chính sách phân quyền 3 vai trò (RBAC)
 
-Hệ thống phục vụ **1 kho vật lý**, **~50 mã hàng (SKU)**, **2 tài khoản có quyền nghiệp vụ ngang nhau** (đã loại bỏ mô hình phân cấp `OWNER`/`MANAGER`/`STAFF`):
+Hệ thống phục vụ **1 kho vật lý** với **3 vai trò phân quyền chặt tại cả giao diện lẫn PostgreSQL RLS/RPC**:
 
-- Cả 2 tài khoản đang hoạt động (`is_active = true`) đều có quyền: quản lý sản phẩm/danh mục/khách hàng/nhà cung cấp, nhập/xuất/bán hàng/điều chỉnh tồn kho, quản lý công nợ phải thu/phải trả, xem báo cáo và đảo các chứng từ hợp lệ.
-- Quyền truy cập vẫn được kiểm soát chặt chẽ bằng **Supabase Auth + PostgreSQL RLS + RPC**. Người dùng chưa đăng nhập (`anon`) hoặc bị vô hiệu hóa không có quyền truy cập, và không được ghi trực tiếp vào `inventory_balances`, `inventory_ledger` hay `audit_logs`.
-- Mọi thay đổi quan trọng đều ghi nhật ký kiểm toán (`audit_logs`: `actor_id`, hành động, thực thể, thời gian, `before_data`/`after_data`).
+- **`ADMIN` (Quản trị viên):** Toàn quyền quản lý sản phẩm, bảng giá, POS, nhập/xuất/kiểm kê kho, sổ quỹ, báo cáo lãi lỗ, thông tin cửa hàng (`store_settings`), nhân sự và nhật ký kiểm toán.
+- **`SALES` (Nhân viên bán hàng):** Bán hàng POS đa tab, in hóa đơn nhiệt 80mm, xem tồn kho và giá bán, quản lý khách hàng/công nợ, trả hàng lẻ và sổ quỹ. Không sửa giá vốn/giá bán, không nhập/xuất/điều chỉnh kho hay xem báo cáo lợi nhuận.
+- **`WAREHOUSE` (Nhân viên kho):** Quản lý danh mục/nhà cung cấp, nhập kho theo thùng, xuất kho, kiểm kê/điều chỉnh quy đổi và trả hàng NCC. Không bán hàng POS hay xem báo cáo doanh thu/lợi nhuận.
+
+Người dùng chưa đăng nhập (`anon`) hoặc bị vô hiệu hóa không có quyền truy cập, và không vai trò nào được ghi trực tiếp vào `inventory_balances`, `inventory_ledger` hay `audit_logs`. Mọi thay đổi quan trọng đều ghi nhật ký kiểm toán (`audit_logs`: `actor_id`, hành động, thực thể, thời gian, `before_data`/`after_data`).
 
 Chi tiết yêu cầu nghiệp vụ xem tại [docs/business-requirements.md](docs/business-requirements.md). Chi tiết thiết kế CSDL, ERD, ma trận RLS và hợp đồng RPC xem tại [docs/database/schema-proposal.md](docs/database/schema-proposal.md).
 
-## Cấu hình môi trường
+## Cấu hình môi trường & White-label
 
 1. Sao chép tệp mẫu biến môi trường:
    ```bash
@@ -51,6 +53,8 @@ Chi tiết yêu cầu nghiệp vụ xem tại [docs/business-requirements.md](do
    ```
 2. Điền `VITE_SUPABASE_URL` và `VITE_SUPABASE_ANON_KEY` (khóa công khai anon/publishable key) từ dự án Supabase.
    > **Tuyệt đối không** đưa `SUPABASE_SERVICE_ROLE_KEY` hoặc secret key vào biến `VITE_*` hay mã nguồn client.
+3. *(Tùy chọn)* Tùy biến thương hiệu trước khi đăng nhập bằng các biến `VITE_BRAND_NAME`, `VITE_BRAND_SHORT`, `VITE_BRAND_TAGLINE`, `VITE_BRAND_HEADLINE`, `VITE_BRAND_ADDRESS`, `VITE_BRAND_PHONE`, `VITE_BRAND_EMAIL_PLACEHOLDER`, `VITE_BRAND_RECEIPT_FOOTER`, `VITE_BRAND_FILE_PREFIX`. Sau khi đăng nhập, thông tin hiển thị và in hóa đơn 80mm được ưu tiên đọc từ bảng `public.store_settings` (Admin tự chỉnh trong **Nhân sự & Kiểm toán → Thông tin cửa hàng**).
+4. *(Khuyến nghị production)* Thiết lập secret `ALLOWED_ORIGIN` trên Supabase Edge Function `admin-create-user` (ví dụ `https://your-domain.pages.dev`) để giới hạn CORS thay vì `*`.
 
 ## Lệnh phát triển
 

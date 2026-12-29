@@ -1,10 +1,29 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.4';
 
-const CORS_HEADERS: Record<string, string> = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
+function buildCorsHeaders(req: Request): Record<string, string> {
+  const configured = Deno.env.get('ALLOWED_ORIGIN')?.trim();
+  const base: Record<string, string> = {
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  };
+
+  if (!configured) {
+    return { ...base, 'Access-Control-Allow-Origin': '*' };
+  }
+
+  const allowedList = configured
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+  const requestOrigin = req.headers.get('Origin')?.trim() ?? '';
+  const allowOrigin = allowedList.includes(requestOrigin) ? requestOrigin : allowedList[0];
+
+  return {
+    ...base,
+    'Access-Control-Allow-Origin': allowOrigin,
+    Vary: 'Origin',
+  };
+}
 
 const VALID_ROLES = new Set(['ADMIN', 'SALES', 'WAREHOUSE']);
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -13,10 +32,14 @@ const CCCD_REGEX = /^[0-9]{12}$/;
 const CAPTCHA_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const CAPTCHA_TTL_MS = 5 * 60 * 1000;
 
-function jsonResponse(status: number, body: Record<string, unknown>) {
+function jsonResponse(
+  status: number,
+  body: Record<string, unknown>,
+  corsHeaders: Record<string, string>,
+) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...CORS_HEADERS, 'Content-Type': 'application/json; charset=utf-8' },
+    headers: { ...corsHeaders, 'Content-Type': 'application/json; charset=utf-8' },
   });
 }
 
@@ -81,12 +104,16 @@ function generateCaptchaChallenge(): { code: string; svg: string } {
 }
 
 Deno.serve(async (req: Request) => {
+  const corsHeaders = buildCorsHeaders(req);
+  const reply = (status: number, body: Record<string, unknown>) =>
+    jsonResponse(status, body, corsHeaders);
+
   if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: CORS_HEADERS });
+    return new Response('ok', { headers: corsHeaders });
   }
 
   if (req.method !== 'POST') {
-    return jsonResponse(405, { error: 'Phương thức không được hỗ trợ.' });
+    return reply(405, { error: 'Phương thức không được hỗ trợ.' });
   }
 
   try {
@@ -95,12 +122,12 @@ Deno.serve(async (req: Request) => {
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
 
     if (!supabaseUrl || !supabaseAnonKey || !serviceRoleKey) {
-      return jsonResponse(500, { error: 'Thiếu cấu hình máy chủ xác thực.' });
+      return reply(500, { error: 'Thiếu cấu hình máy chủ xác thực.' });
     }
 
     const authHeader = req.headers.get('Authorization');
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return jsonResponse(401, { error: 'Vui lòng đăng nhập trước khi thực hiện.' });
+      return reply(401, { error: 'Vui lòng đăng nhập trước khi thực hiện.' });
     }
 
     // 1. Verify caller identity using caller JWT + anon client
@@ -111,7 +138,7 @@ Deno.serve(async (req: Request) => {
 
     const { data: userData, error: userErr } = await callerClient.auth.getUser();
     if (userErr || !userData.user) {
-      return jsonResponse(401, { error: 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn.' });
+      return reply(401, { error: 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn.' });
     }
 
     // 2. Verify caller is an ACTIVE ADMIN
@@ -126,12 +153,12 @@ Deno.serve(async (req: Request) => {
       .maybeSingle();
 
     if (profErr || !callerProfile || !callerProfile.is_active || callerProfile.role !== 'ADMIN') {
-      return jsonResponse(403, { error: 'Chỉ Quản trị viên (Admin) mới được tạo tài khoản nhân viên.' });
+      return reply(403, { error: 'Chỉ Quản trị viên (Admin) mới được tạo tài khoản nhân viên.' });
     }
 
     const raw = (await req.json().catch(() => null)) as Record<string, unknown> | null;
     if (!raw || typeof raw !== 'object') {
-      return jsonResponse(400, { error: 'Dữ liệu gửi lên không hợp lệ.' });
+      return reply(400, { error: 'Dữ liệu gửi lên không hợp lệ.' });
     }
 
     // Action A: Issue a fresh server-signed SVG CAPTCHA challenge
@@ -139,7 +166,7 @@ Deno.serve(async (req: Request) => {
       const { code, svg } = generateCaptchaChallenge();
       const exp = Date.now() + CAPTCHA_TTL_MS;
       const sig = await signHmacHex(serviceRoleKey, `${userData.user.id}:${code}:${exp}`);
-      return jsonResponse(200, {
+      return reply(200, {
         svg,
         token: `${exp}.${sig}`,
         expires_at: new Date(exp).toISOString(),
@@ -151,18 +178,18 @@ Deno.serve(async (req: Request) => {
     const captchaToken = typeof raw.captcha_token === 'string' ? raw.captcha_token.trim() : '';
 
     if (!captchaCode || !captchaToken || !captchaToken.includes('.')) {
-      return jsonResponse(400, { error: 'Vui lòng nhập mã xác nhận CAPTCHA.' });
+      return reply(400, { error: 'Vui lòng nhập mã xác nhận CAPTCHA.' });
     }
 
     const [expStr, sigHex] = captchaToken.split('.');
     const expNum = Number(expStr);
     if (!Number.isFinite(expNum) || !sigHex || Date.now() > expNum) {
-      return jsonResponse(400, { error: 'Mã CAPTCHA đã hết hạn. Vui lòng nhấn đổi mã mới và thử lại.' });
+      return reply(400, { error: 'Mã CAPTCHA đã hết hạn. Vui lòng nhấn đổi mã mới và thử lại.' });
     }
 
     const expectedSig = await signHmacHex(serviceRoleKey, `${userData.user.id}:${captchaCode}:${expNum}`);
     if (!timingSafeEqual(sigHex, expectedSig)) {
-      return jsonResponse(400, { error: 'Mã xác nhận CAPTCHA không chính xác. Vui lòng nhập lại.' });
+      return reply(400, { error: 'Mã xác nhận CAPTCHA không chính xác. Vui lòng nhập lại.' });
     }
 
     // 3. Validate staff fields
@@ -174,22 +201,22 @@ Deno.serve(async (req: Request) => {
     const role = typeof raw.role === 'string' ? raw.role.trim().toUpperCase() : '';
 
     if (!EMAIL_REGEX.test(email)) {
-      return jsonResponse(400, { error: 'Địa chỉ email không hợp lệ.' });
+      return reply(400, { error: 'Địa chỉ email không hợp lệ.' });
     }
     if (password.length < 6 || password.length > 72) {
-      return jsonResponse(400, { error: 'Mật khẩu phải từ 6 đến 72 ký tự.' });
+      return reply(400, { error: 'Mật khẩu phải từ 6 đến 72 ký tự.' });
     }
     if (fullName.length < 2 || fullName.length > 100) {
-      return jsonResponse(400, { error: 'Họ tên nhân viên phải từ 2 đến 100 ký tự.' });
+      return reply(400, { error: 'Họ tên nhân viên phải từ 2 đến 100 ký tự.' });
     }
     if (!PHONE_REGEX.test(phone)) {
-      return jsonResponse(400, { error: 'Số điện thoại phải gồm 9 đến 11 chữ số.' });
+      return reply(400, { error: 'Số điện thoại phải gồm 9 đến 11 chữ số.' });
     }
     if (!CCCD_REGEX.test(cccd)) {
-      return jsonResponse(400, { error: 'Số CCCD phải gồm đúng 12 chữ số.' });
+      return reply(400, { error: 'Số CCCD phải gồm đúng 12 chữ số.' });
     }
     if (!VALID_ROLES.has(role)) {
-      return jsonResponse(400, { error: 'Vai trò không hợp lệ (chọn ADMIN, SALES hoặc WAREHOUSE).' });
+      return reply(400, { error: 'Vai trò không hợp lệ (chọn ADMIN, SALES hoặc WAREHOUSE).' });
     }
 
     // Check duplicate CCCD before creating auth user
@@ -200,7 +227,7 @@ Deno.serve(async (req: Request) => {
       .maybeSingle();
 
     if (existingCccd) {
-      return jsonResponse(409, { error: 'Số CCCD này đã được đăng ký cho một nhân viên khác.' });
+      return reply(409, { error: 'Số CCCD này đã được đăng ký cho một nhân viên khác.' });
     }
 
     // 4. Create user via Admin API (email_confirm: true -> zero confirmation emails)
@@ -219,9 +246,9 @@ Deno.serve(async (req: Request) => {
     if (createErr || !created.user) {
       const msg = createErr?.message?.toLowerCase() ?? '';
       if (msg.includes('already') || msg.includes('registered') || msg.includes('exists')) {
-        return jsonResponse(409, { error: 'Email này đã được sử dụng cho một tài khoản khác.' });
+        return reply(409, { error: 'Email này đã được sử dụng cho một tài khoản khác.' });
       }
-      return jsonResponse(400, { error: 'Không thể tạo tài khoản. Vui lòng kiểm tra lại email và mật khẩu.' });
+      return reply(400, { error: 'Không thể tạo tài khoản. Vui lòng kiểm tra lại email và mật khẩu.' });
     }
 
     // 5. Upsert user_profiles with full_name, phone, cccd, role
@@ -240,7 +267,7 @@ Deno.serve(async (req: Request) => {
       );
 
     if (upsertErr) {
-      return jsonResponse(500, { error: 'Đã tạo đăng nhập nhưng lỗi khi lưu hồ sơ nhân sự (SĐT/CCCD).' });
+      return reply(500, { error: 'Đã tạo đăng nhập nhưng lỗi khi lưu hồ sơ nhân sự (SĐT/CCCD).' });
     }
 
     // 6. Record audit log
@@ -259,7 +286,7 @@ Deno.serve(async (req: Request) => {
       },
     });
 
-    return jsonResponse(201, {
+    return reply(201, {
       id: created.user.id,
       email,
       full_name: fullName,
@@ -269,6 +296,6 @@ Deno.serve(async (req: Request) => {
       is_active: true,
     });
   } catch {
-    return jsonResponse(500, { error: 'Đã xảy ra lỗi hệ thống khi tạo tài khoản.' });
+    return reply(500, { error: 'Đã xảy ra lỗi hệ thống khi tạo tài khoản.' });
   }
 });

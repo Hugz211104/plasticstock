@@ -7,6 +7,7 @@ import { AppShell } from '@/components/layout/AppShell';
 import { LoadingState } from '@/components/common/LoadingState';
 import { ErrorState } from '@/components/common/ErrorState';
 import { LoginPage } from '@/features/auth/LoginPage';
+import { ResetPasswordPage } from '@/features/auth/ResetPasswordPage';
 import { ProductsPage } from '@/features/products/ProductsPage';
 import { CategoriesPage } from '@/features/categories/CategoriesPage';
 import { SuppliersPage } from '@/features/suppliers/SuppliersPage';
@@ -97,6 +98,8 @@ export function AppRoutes() {
           </PublicOnlyRoute>
         }
       />
+
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
 
       {isDemoEnabled && DemoApp && (
         <Route

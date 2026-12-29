@@ -17,6 +17,7 @@ import { DataTable, type Column } from '@/components/common/DataTable';
 import { LoadingState } from '@/components/common/LoadingState';
 import { ErrorState } from '@/components/common/ErrorState';
 import { formatDateTime, formatQty, formatVnd } from '@/utils/format';
+import { BRAND } from '@/lib/branding';
 import type { Database, DiscountType } from '@/types/database.types';
 
 type DocRow = Database['public']['Tables']['stock_documents']['Row'];
@@ -317,10 +318,10 @@ export function OrdersPage() {
     return { postedCount, totalRevenue, totalPaid, totalDebt };
   }, [filteredDocs]);
 
-  const storeName = ordersQuery.data?.store?.store_name || 'SONG NGUYÊN — ĐỒ NHỰA DÙNG 1 LẦN';
-  const storePhone = ordersQuery.data?.store?.phone || '0934.783.971 - 0799.497.217';
-  const storeAddress = ordersQuery.data?.store?.address || 'Số 1416, Đường 23/10, TP. Nha Trang, Khánh Hòa';
-  const storeFooter = ordersQuery.data?.store?.receipt_footer || 'Cảm ơn quý khách đã ủng hộ Song Nguyên!';
+  const storeName = ordersQuery.data?.store?.store_name || BRAND.name;
+  const storePhone = ordersQuery.data?.store?.phone || BRAND.phone;
+  const storeAddress = ordersQuery.data?.store?.address || BRAND.address;
+  const storeFooter = ordersQuery.data?.store?.receipt_footer || BRAND.receiptFooter;
 
   const columns: Column<DocRow>[] = [
     {

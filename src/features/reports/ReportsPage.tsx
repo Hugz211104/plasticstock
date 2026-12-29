@@ -19,6 +19,8 @@ import { DataTable, type Column } from '@/components/common/DataTable';
 import { LoadingState } from '@/components/common/LoadingState';
 import { ErrorState } from '@/components/common/ErrorState';
 import { formatQty, formatVnd } from '@/utils/format';
+import { useStoreSettings } from '@/hooks/useStoreSettings';
+import { BRAND, slugifyFilename } from '@/lib/branding';
 
 type PeriodFilter = '7d' | '30d' | 'month' | 'all';
 type AnalysisTab = 'top_sales' | 'top_profit' | 'low_margin';
@@ -180,6 +182,7 @@ export function ReportsPage() {
     return rows.slice(0, 10);
   }, [reportsQuery.data?.productRows, analysisTab]);
 
+  const { storeName } = useStoreSettings();
   const exportCsv = () => {
     const rows = reportsQuery.data?.productRows ?? [];
     if (rows.length === 0) return;
@@ -202,7 +205,8 @@ export function ReportsPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `song-nguyen-bao-cao-${period}.csv`;
+    const prefix = slugifyFilename(storeName) || BRAND.filePrefix;
+    a.download = `${prefix}-bao-cao-${period}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };

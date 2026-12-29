@@ -5,6 +5,8 @@ import { z } from 'zod';
 import { ArrowLeft, CheckCircle2, Copy, Eye, EyeOff, RefreshCw, ShieldCheck, UserPlus } from 'lucide-react';
 import { queryKeys, requireSupabase } from '@/lib/api';
 import { useToast } from '@/hooks/useToast';
+import { useStoreSettings } from '@/hooks/useStoreSettings';
+import { BRAND } from '@/lib/branding';
 import { ROLE_DESCRIPTIONS, ROLE_LABELS, type UserRole } from '@/types/auth';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -180,10 +182,11 @@ export function CreateUserPage() {
     },
   });
 
+  const { storeName } = useStoreSettings();
   const copyCredentials = async () => {
     if (!createdStaff) return;
     const text = [
-      'Thông tin đăng nhập hệ thống SONG NGUYÊN:',
+      `Thông tin đăng nhập hệ thống ${storeName}:`,
       `- Đường dẫn: ${window.location.origin}/login`,
       `- Họ tên: ${createdStaff.full_name}`,
       `- SĐT: ${createdStaff.phone}`,
@@ -212,7 +215,7 @@ export function CreateUserPage() {
             Tạo tài khoản nhân viên mới
           </h1>
           <p className="mt-1 text-sm text-ink-muted">
-            Cấp tài khoản nội bộ trực tiếp cho nhân sự Song Nguyên — lưu đầy đủ SĐT, CCCD và xác thực CAPTCHA phía máy chủ.
+            Cấp tài khoản nội bộ trực tiếp cho nhân sự {storeName} — lưu đầy đủ SĐT, CCCD và xác thực CAPTCHA phía máy chủ.
           </p>
         </div>
       </div>
@@ -282,7 +285,7 @@ export function CreateUserPage() {
                 type="tel"
                 inputMode="numeric"
                 required
-                placeholder="0934783971"
+                placeholder="0901234567"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value.replace(/[^0-9\s.-]/g, ''))}
               />
@@ -301,7 +304,7 @@ export function CreateUserPage() {
               label="Email đăng nhập"
               type="email"
               required
-              placeholder="nhanvien.songnguyen@gmail.com"
+              placeholder={BRAND.emailPlaceholder}
               hint="Dùng làm tên đăng nhập. Hệ thống tự kích hoạt ngay không cần xác minh email."
               value={email}
               onChange={(e) => setEmail(e.target.value)}

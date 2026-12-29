@@ -4,6 +4,8 @@ import { X } from 'lucide-react';
 import { cn } from '@/utils/cn';
 import { hasAnyRole, type UserRole } from '@/types/auth';
 import { NAV_ITEMS, NAV_SECTIONS, type NavItem } from '@/components/layout/navigation';
+import { BRAND } from '@/lib/branding';
+import { useStoreSettings } from '@/hooks/useStoreSettings';
 
 interface SidebarProps {
   role: UserRole | null | undefined;
@@ -21,16 +23,17 @@ function SidebarContent({
   onNavigate?: () => void;
 }) {
   const visibleItems = NAV_ITEMS.filter((item) => hasAnyRole(role, item.allowedRoles));
+  const { storeName, storeShortCode, storePhone, storeAddress } = useStoreSettings();
 
   return (
     <div className="flex h-full flex-col bg-rail">
       <div className="flex h-16 items-center gap-3 border-b border-border bg-panel-dark px-5 text-white">
         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-brand-gold/80 bg-brand-red text-xs font-bold tracking-tight text-white">
-          SN
+          {storeShortCode}
         </div>
         <div className="min-w-0">
-          <p className="truncate text-sm font-bold tracking-tight text-white">SONG NGUYÊN</p>
-          <p className="truncate font-mono text-[10px] uppercase tracking-wider text-emerald-200/80">Đồ nhựa 1 lần · Nha Trang</p>
+          <p className="truncate text-sm font-bold tracking-tight text-white">{storeName}</p>
+          <p className="truncate font-mono text-[10px] uppercase tracking-wider text-emerald-200/80">{BRAND.tagline}</p>
         </div>
       </div>
 
@@ -75,10 +78,12 @@ function SidebarContent({
         })}
       </nav>
 
-      <div className="border-t border-border px-5 py-3 text-[11px] text-ink-muted space-y-0.5">
-        <p className="font-mono font-medium text-ink">0934.783.971 · 0799.497.217</p>
-        <p className="truncate text-[10px]">1416 Đường 23/10, Nha Trang</p>
-      </div>
+      {(storePhone || storeAddress) && (
+        <div className="border-t border-border px-5 py-3 text-[11px] text-ink-muted space-y-0.5">
+          {storePhone && <p className="font-mono font-medium text-ink">{storePhone}</p>}
+          {storeAddress && <p className="truncate text-[10px]">{storeAddress}</p>}
+        </div>
+      )}
     </div>
   );
 }
