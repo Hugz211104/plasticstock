@@ -68,3 +68,47 @@ npm run build        # Biên dịch và đóng gói production (dist/)
 ```
 
 *(Trên Windows PowerShell khi bị chặn execution policy với `npm.ps1`, dùng `npm.cmd` thay cho `npm`.)*
+
+---
+
+## System Architecture & Engineering Trade-offs
+
+```mermaid
+flowchart LR
+    subgraph FE["Frontend SPA (Cloudflare Pages)"]
+        UI["React 19 + TypeScript + Tailwind v4"]
+        RQ["TanStack Query v5 + Zod v4"]
+        UI --> RQ
+    end
+
+    subgraph SB["Supabase Backend & PostgreSQL"]
+        AUTH["Supabase Auth (server-verified getUser)"]
+        RLS["3-Role RLS (ADMIN / SALES / WAREHOUSE)"]
+        RPC["Atomic PL/pgSQL RPC (post_stock_document)"]
+        LOCK["Row Locking (ORDER BY sku_id FOR UPDATE) + Idempotency Key"]
+        DB[("PostgreSQL (inventory_balances, inventory_ledger, audit_logs, store_settings)")]
+        EF["Edge Function (admin-create-user + HMAC SVG CAPTCHA)"]
+
+        AUTH --> RLS
+        RLS --> RPC
+        RPC --> LOCK
+        LOCK --> DB
+        EF --> AUTH
+        EF --> DB
+    end
+
+    RQ --> AUTH
+    RQ --> RLS
+    RQ --> EF
+    UI --> QR["VietQR Dynamic Image API"]
+    UI --> PRT["80mm Thermal Receipt Print"]
+```
+
+### Architecture Decisions & Trade-offs
+
+| Decision | Why Chosen | Trade-off & Mitigation |
+| --- | --- | --- |
+| **Atomic PL/pgSQL RPC + 3-Role RLS over a custom REST backend** | Guarantees stock deduction, Weighted Average Cost (WAC), ledger append, payment, and audit log commit inside one ACID transaction directly in PostgreSQL, eliminating an extra API server to host and maintain. | Business logic lives in SQL migrations rather than TypeScript services; mitigated by strict versioned migrations (`supabase/migrations/`), `ORDER BY sku_id FOR UPDATE` deadlock prevention, and `claim_idempotency_key` against double-clicks. |
+| **Weighted Average Cost (WAC) over FIFO** | Fits fast-moving disposable goods where physical batches are rarely tracked separately and store owners care about real-time gross margin per SKU. | Cannot report exact per-batch expiry or purchase-lot profit; mitigated by storing immutable cost snapshots on every posted line in `inventory_ledger`. |
+| **Single-tenant White-label (`store_settings` + `VITE_BRAND_*`) over Multi-tenant SaaS** | Keeps database queries, RLS policies, and turnkey store handoffs simple and rock-solid with zero risk of cross-store data leaks for dedicated deployments. | One Supabase project per customer store; ideal for turnkey sales, and documented clearly as a future boundary if migrating to shared SaaS. |
+| **Server-signed HMAC SVG CAPTCHA in Edge Function** | Protects Admin staff creation without third-party tracking scripts or external CAPTCHA vendor fees. | Less resistant to advanced OCR bots than Cloudflare Turnstile; acceptable because the endpoint is already restricted to authenticated active `ADMIN` JWTs. |
